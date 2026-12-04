@@ -144,6 +144,12 @@ cyberpunk/
 └── package.json               # task runner for the whole repo
 ```
 
+### Typography
+
+The interface uses the font of the operating system (`system-ui`), so the app
+looks native everywhere and ships no web font. The numeric fields use the
+system monospace font so the values stay aligned.
+
 ### The schema contract
 
 The engine owns the parameter schema. `get_schema` ships it to the frontend,
@@ -174,8 +180,11 @@ pnpm test
   detection, quality, EXIF embedding, atomic writes), the storage layer
   (settings, recent files, preset CRUD and name validation), the image session
   and the command bodies (open, preview, export).
+* `src-tauri/src/commands.rs` — the IPC contract: the command names and the
+  camelCase argument keys are compared with the ones the frontend sends.
 * `frontend/src/state/store.test.ts` — store behaviour: undo/redo, edit
   coalescing, group resets, preset application.
+* `frontend/src/lib/ipc.test.ts` — the IPC contract from the frontend side.
 
 ---
 
