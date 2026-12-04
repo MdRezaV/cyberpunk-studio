@@ -11,7 +11,7 @@ use cyberpunk_engine::Schema;
 use image::imageops::FilterType;
 use image::ImageEncoder;
 use serde::Serialize;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 use tauri::{command, AppHandle, Manager, State};
 
@@ -78,23 +78,27 @@ pub fn get_schema() -> Schema {
 #[command]
 pub async fn open_image(app: AppHandle, path: String) -> Result<ImageInfo, String> {
     blocking(move || {
-        let path = PathBuf::from(&path);
-        let loaded = session::load_image(&path).map_err(|error| error.to_string())?;
-        let info = ImageInfo {
-            path: path.to_string_lossy().to_string(),
-            name: path
-                .file_name()
-                .map(|name| name.to_string_lossy().to_string())
-                .unwrap_or_default(),
-            width: loaded.width(),
-            height: loaded.height(),
-        };
         let state = app.state::<AppState>();
-        state.session.set(loaded);
-        let _ = state.storage.push_recent(&path);
-        Ok(info)
+        open_image_in(&state, Path::new(&path))
     })
     .await
+}
+
+/// The body of `open_image`, without the Tauri plumbing.
+pub fn open_image_in(state: &AppState, path: &Path) -> Result<ImageInfo, String> {
+    let loaded = session::load_image(path).map_err(|error| error.to_string())?;
+    let info = ImageInfo {
+        path: path.to_string_lossy().to_string(),
+        name: path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_default(),
+        width: loaded.width(),
+        height: loaded.height(),
+    };
+    state.session.set(loaded);
+    let _ = state.storage.push_recent(path);
+    Ok(info)
 }
 
 /// Forget the open image.
@@ -112,29 +116,38 @@ pub async fn render_preview(
 ) -> Result<PreviewPayload, String> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let Some(loaded) = state.session.get() else {
-            return Err("No image is open".into());
-        };
-        let started = Instant::now();
-        let studio_state = StudioState::from_json(&studio_state);
-
-        // The preview always starts from the immutable original.
-        let source = if max_edge > 0 {
-            downscale(&loaded.image, max_edge)
-        } else {
-            loaded.image.clone()
-        };
-
-        let rendered = cyberpunk_engine::process_state(&source, &studio_state);
-        let png = encode_png(&rendered)?;
-        Ok(PreviewPayload {
-            png,
-            width: rendered.width(),
-            height: rendered.height(),
-            duration_ms: started.elapsed().as_millis() as u64,
-        })
+        render_preview_in(&state, &studio_state, max_edge)
     })
     .await
+}
+
+/// The body of `render_preview`, without the Tauri plumbing.
+pub fn render_preview_in(
+    state: &AppState,
+    studio_state: &serde_json::Value,
+    max_edge: u32,
+) -> Result<PreviewPayload, String> {
+    let Some(loaded) = state.session.get() else {
+        return Err("No image is open".into());
+    };
+    let started = Instant::now();
+    let studio_state = StudioState::from_json(studio_state);
+
+    // The preview always starts from the immutable original.
+    let source = if max_edge > 0 {
+        downscale(&loaded.image, max_edge)
+    } else {
+        loaded.image.clone()
+    };
+
+    let rendered = cyberpunk_engine::process_state(&source, &studio_state);
+    let png = encode_png(&rendered)?;
+    Ok(PreviewPayload {
+        png,
+        width: rendered.width(),
+        height: rendered.height(),
+        duration_ms: started.elapsed().as_millis() as u64,
+    })
 }
 
 /// Render a small preview of a built-in preset (used for the thumbnails).
@@ -163,43 +176,53 @@ pub async fn export_image(
 ) -> Result<ExportInfo, String> {
     blocking(move || {
         let state = app.state::<AppState>();
-        let Some(loaded) = state.session.get() else {
-            return Err("No image is open".into());
-        };
-        let path = PathBuf::from(&path);
-        let format = OutputFormat::from_path(&path).ok_or_else(|| {
-            format!(
-                "Unsupported output format: {} (expected .png, .jpg or .webp)",
-                path.extension()
-                    .map(|extension| extension.to_string_lossy().to_string())
-                    .unwrap_or_default()
-            )
-        })?;
-
-        let studio_state = StudioState::from_json(&studio_state);
-        let rendered = cyberpunk_engine::process_state(&loaded.image, &studio_state);
-        let bytes = export::encode(
-            &rendered,
-            format,
-            quality,
-            loaded.exif.as_deref(),
-            preserve_exif,
-        )
-        .map_err(|error| error.to_string())?;
-        export::write_atomic(&path, &bytes).map_err(|error| error.to_string())?;
-
-        let mut settings = state.storage.load_settings();
-        if let Some(parent) = path.parent() {
-            settings.last_export_dir = Some(parent.to_string_lossy().to_string());
-        }
-        let _ = state.storage.save_settings(&settings);
-
-        Ok(ExportInfo {
-            path: path.to_string_lossy().to_string(),
-            bytes: bytes.len() as u64,
-        })
+        export_image_in(&state, &studio_state, Path::new(&path), quality, preserve_exif)
     })
     .await
+}
+
+/// The body of `export_image`, without the Tauri plumbing.
+pub fn export_image_in(
+    state: &AppState,
+    studio_state: &serde_json::Value,
+    path: &Path,
+    quality: u8,
+    preserve_exif: bool,
+) -> Result<ExportInfo, String> {
+    let Some(loaded) = state.session.get() else {
+        return Err("No image is open".into());
+    };
+    let format = OutputFormat::from_path(path).ok_or_else(|| {
+        format!(
+            "Unsupported output format: {} (expected .png, .jpg or .webp)",
+            path.extension()
+                .map(|extension| extension.to_string_lossy().to_string())
+                .unwrap_or_default()
+        )
+    })?;
+
+    let studio_state = StudioState::from_json(studio_state);
+    let rendered = cyberpunk_engine::process_state(&loaded.image, &studio_state);
+    let bytes = export::encode(
+        &rendered,
+        format,
+        quality,
+        loaded.exif.as_deref(),
+        preserve_exif,
+    )
+    .map_err(|error| error.to_string())?;
+    export::write_atomic(path, &bytes).map_err(|error| error.to_string())?;
+
+    let mut settings = state.storage.load_settings();
+    if let Some(parent) = path.parent() {
+        settings.last_export_dir = Some(parent.to_string_lossy().to_string());
+    }
+    let _ = state.storage.save_settings(&settings);
+
+    Ok(ExportInfo {
+        path: path.to_string_lossy().to_string(),
+        bytes: bytes.len() as u64,
+    })
 }
 
 /// Every preset: the built-ins first, then the custom ones.

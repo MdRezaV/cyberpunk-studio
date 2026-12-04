@@ -1,11 +1,15 @@
 //! Cyberpunk Studio - the Tauri application.
 
 mod commands;
-mod export;
-mod session;
-mod storage;
+pub mod export;
+pub mod session;
+pub mod storage;
 
-use commands::AppState;
+pub use commands::{
+    export_image_in, open_image_in, render_preview_in, AppState, ExportInfo, ImageInfo,
+    PreviewPayload,
+};
+
 use storage::Storage;
 use tauri::Manager;
 

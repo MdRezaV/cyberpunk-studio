@@ -170,6 +170,10 @@ pnpm test
 
 * `crates/cyberpunk-engine/tests/engine.rs` — 35 behavioural tests covering the
   pipeline order, every effect, quantisation, presets and the schema.
+* `src-tauri/tests/desktop.rs` — 21 tests covering the export encoders (format
+  detection, quality, EXIF embedding, atomic writes), the storage layer
+  (settings, recent files, preset CRUD and name validation), the image session
+  and the command bodies (open, preview, export).
 * `frontend/src/state/store.test.ts` — store behaviour: undo/redo, edit
   coalescing, group resets, preset application.
 

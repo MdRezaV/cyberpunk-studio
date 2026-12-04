@@ -10,7 +10,8 @@
     "frontend:build": "pnpm --dir frontend build",
     "frontend:test": "pnpm --dir frontend test",
     "engine:test": "cargo test -p cyberpunk-engine",
-    "test": "cargo test -p cyberpunk-engine && pnpm --dir frontend test"
+    "desktop:test": "cargo test -p cyberpunk-studio",
+    "test": "cargo test --workspace && pnpm --dir frontend test"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

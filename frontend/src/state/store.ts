@@ -90,6 +90,9 @@ const defaultView: ViewState = {
   focus: false,
 };
 
+/** The running initialisation, so a second mount reuses it. */
+let initialisation: Promise<void> | null = null;
+
 export const useStudio = create<StudioStore>((set, get) => ({
   schema: null,
   state: emptyState(),
@@ -111,18 +114,28 @@ export const useStudio = create<StudioStore>((set, get) => ({
   status: "Ready",
 
   init: async () => {
-    const [schema, settings, presets] = await Promise.all([
-      ipc.getSchema(),
-      ipc.getSettings(),
-      ipc.listPresets(),
-    ]);
-    set({
-      schema,
-      state: stateFromSchema(schema),
-      settings: { ...defaultSettings, ...settings },
-      presets,
-      status: "Ready",
-    });
+    // React's strict mode mounts the app twice; the second run must not start
+    // a second round of requests.
+    if (get().schema) return;
+    if (!initialisation) {
+      initialisation = (async () => {
+        const [schema, settings, presets] = await Promise.all([
+          ipc.getSchema(),
+          ipc.getSettings(),
+          ipc.listPresets(),
+        ]);
+        set({
+          schema,
+          state: stateFromSchema(schema),
+          settings: { ...defaultSettings, ...settings },
+          presets,
+          status: "Ready",
+        });
+      })().finally(() => {
+        initialisation = null;
+      });
+    }
+    await initialisation;
   },
 
   setValue: (key, value) => {

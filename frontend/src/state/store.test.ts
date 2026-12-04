@@ -166,6 +166,20 @@ describe("the studio store", () => {
     expect(useStudio.getState().state.enabled.color).toBe(true);
   });
 
+  it("does not request the schema twice when it is started twice", async () => {
+    // Pretend the studio has not been initialised yet.
+    useStudio.setState({ schema: null });
+    vi.mocked(ipc.getSchema).mockClear();
+    vi.mocked(ipc.getSettings).mockClear();
+    vi.mocked(ipc.listPresets).mockClear();
+
+    await Promise.all([useStudio.getState().init(), useStudio.getState().init()]);
+
+    expect(ipc.getSchema).toHaveBeenCalledTimes(1);
+    expect(ipc.getSettings).toHaveBeenCalledTimes(1);
+    expect(ipc.listPresets).toHaveBeenCalledTimes(1);
+  });
+
   it("applies a preset and keeps it undoable", async () => {
     vi.mocked(ipc.loadPreset).mockResolvedValue({
       values: { saturation: 4 },

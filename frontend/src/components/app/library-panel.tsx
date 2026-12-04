@@ -20,6 +20,28 @@ import { useStudio } from "@/state/store";
 
 /** Cached preset thumbnails, keyed by preset name. */
 const thumbnailCache = new Map<string, string>();
+/** In-flight thumbnail requests, so a remount reuses the running request. */
+const thumbnailPending = new Map<string, Promise<string>>();
+
+function requestThumbnail(name: string): Promise<string> {
+  const running = thumbnailPending.get(name);
+  if (running) return running;
+
+  const request = ipc
+    .renderPresetThumbnail(name, 128)
+    .then((bytes) => {
+      const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
+      const objectUrl = URL.createObjectURL(blob);
+      thumbnailCache.set(name, objectUrl);
+      return objectUrl;
+    })
+    .finally(() => {
+      thumbnailPending.delete(name);
+    });
+
+  thumbnailPending.set(name, request);
+  return request;
+}
 
 function usePresetThumbnail(name: string, builtin: boolean) {
   const [url, setUrl] = useState<string | null>(thumbnailCache.get(name) ?? null);
@@ -32,14 +54,9 @@ function usePresetThumbnail(name: string, builtin: boolean) {
       return;
     }
     let cancelled = false;
-    ipc
-      .renderPresetThumbnail(name, 128)
-      .then((bytes) => {
-        if (cancelled) return;
-        const blob = new Blob([new Uint8Array(bytes)], { type: "image/png" });
-        const objectUrl = URL.createObjectURL(blob);
-        thumbnailCache.set(name, objectUrl);
-        setUrl(objectUrl);
+    requestThumbnail(name)
+      .then((objectUrl) => {
+        if (!cancelled) setUrl(objectUrl);
       })
       .catch(() => undefined);
     return () => {
