@@ -13,7 +13,6 @@ import {
   Plus,
   Redo2,
   Save,
-  Scan,
   Square,
   Undo2,
   Upload,
@@ -29,6 +28,7 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { Mark } from "@/components/app/mark";
 import { useStudio } from "@/state/store";
 import { PREVIEW_SIZES, type PreviewQuality, type ViewMode } from "@/lib/types";
 
@@ -77,7 +77,7 @@ export function Toolbar({ onOpen, onExport, onSavePreset }: ToolbarProps) {
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
       <div className="flex items-center gap-2 pr-1">
-        <Scan className="size-4 text-muted-foreground" />
+        <Mark className="size-4 text-muted-foreground" />
         <span className="hidden text-sm font-medium sm:inline">Cyberpunk Studio</span>
       </div>
 

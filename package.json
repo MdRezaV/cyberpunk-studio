@@ -11,6 +11,7 @@
     "frontend:test": "pnpm --dir frontend test",
     "engine:test": "cargo test -p cyberpunk-engine",
     "desktop:test": "cargo test -p cyberpunk-studio",
+    "icons": "node scripts/icons.mjs",
     "test": "cargo test --workspace && pnpm --dir frontend test"
   },
   "devDependencies": {

@@ -140,9 +140,24 @@ cyberpunk/
 │   ├── src/state/store.ts     # zustand store, undo/redo
 │   ├── src/hooks/             # preview debounce, keyboard shortcuts
 │   └── src/lib/               # IPC wrappers, types, utils
+├── scripts/icons.mjs          # regenerates the app icons from the master
 ├── Cargo.toml                 # workspace root
 └── package.json               # task runner for the whole repo
 ```
+
+### The icon
+
+The app icon is the product in one shape: a picture split by the wipe
+divider, the graded half on the right and a single cyan line between
+them. `src-tauri/icons/master.svg` is the artwork, everything else in
+`src-tauri/icons/` is generated from it:
+
+```bash
+pnpm icons
+```
+
+The same shape is the mark next to the wordmark in the toolbar
+(`frontend/src/components/app/mark.tsx`).
 
 ### Typography
 
