@@ -5,7 +5,7 @@
 
 use crate::export::{self, OutputFormat};
 use crate::session::{self, Session};
-use crate::storage::{PresetInfo, Settings, Storage};
+use crate::storage::{PresetInfo, SessionDocument, Settings, Storage};
 use cyberpunk_engine::params::StudioState;
 use cyberpunk_engine::Schema;
 use image::imageops::FilterType;
@@ -46,6 +46,9 @@ pub struct ExportInfo {
 pub struct AppState {
     pub session: Session,
     pub storage: Storage,
+    /// The window size that was written to disk last, so a resize does not
+    /// write the same size over and over.
+    pub window: std::sync::Mutex<Option<crate::storage::WindowState>>,
 }
 
 impl AppState {
@@ -53,6 +56,7 @@ impl AppState {
         AppState {
             session: Session::new(),
             storage,
+            window: std::sync::Mutex::new(None),
         }
     }
 }
@@ -301,6 +305,21 @@ pub fn push_recent(state: State<'_, AppState>, path: String) -> Result<Vec<Strin
         .map_err(|error| error.to_string())
 }
 
+/// The saved session: the open picture, the effect state and the view.
+#[command]
+pub fn get_session(state: State<'_, AppState>) -> SessionDocument {
+    state.storage.load_session()
+}
+
+/// Store the session, so the next launch finds the studio as it was left.
+#[command]
+pub fn set_session(state: State<'_, AppState>, session: SessionDocument) -> Result<(), String> {
+    state
+        .storage
+        .save_session(&session)
+        .map_err(|error| error.to_string())
+}
+
 /// The directory the studio stores its data in.
 #[command]
 pub fn config_dir(app: AppHandle) -> String {
@@ -384,6 +403,8 @@ mod tests {
             "get_settings" => tauri::command_metadata!(get_settings),
             "set_settings" => tauri::command_metadata!(set_settings),
             "push_recent" => tauri::command_metadata!(push_recent),
+            "get_session" => tauri::command_metadata!(get_session),
+            "set_session" => tauri::command_metadata!(set_session),
             "config_dir" => tauri::command_metadata!(config_dir),
             other => panic!("unknown command: {other}"),
         }
@@ -408,6 +429,8 @@ mod tests {
         ("get_settings", &[]),
         ("set_settings", &["settings"]),
         ("push_recent", &["path"]),
+        ("get_session", &[]),
+        ("set_session", &["session"]),
         ("config_dir", &[]),
     ];
 

@@ -8,6 +8,7 @@ import type {
   PresetInfo,
   PreviewPayload,
   Schema,
+  SessionDocument,
   Settings,
   StudioState,
 } from "./types";
@@ -54,5 +55,10 @@ export const getSettings = () => invoke<Settings>("get_settings");
 export const setSettings = (settings: Settings) => invoke<void>("set_settings", { settings });
 
 export const pushRecent = (path: string) => invoke<string[]>("push_recent", { path });
+
+export const getSession = () => invoke<SessionDocument>("get_session");
+
+export const setSession = (session: SessionDocument) =>
+  invoke<void>("set_session", { session });
 
 export const configDir = () => invoke<string>("config_dir");

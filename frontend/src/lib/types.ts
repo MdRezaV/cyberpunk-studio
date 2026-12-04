@@ -76,6 +76,32 @@ export interface Settings {
 
 export type ViewMode = "wipe" | "side_by_side" | "processed" | "original";
 
+/** The view of the studio: the comparison mode, the zoom and the divider. */
+export interface ViewState {
+  mode: ViewMode;
+  /** 0 = fit to the window, otherwise an absolute zoom factor. */
+  zoom: number;
+  fit: boolean;
+  /** The position of the wipe divider, 0 - 1. */
+  wipe: number;
+  /** The focus mode hides both side panels. */
+  focus: boolean;
+}
+
+/** The session: what the studio was doing when it was closed. */
+export interface SessionDocument {
+  /** The version of the parameter schema the values belong to. */
+  schema: string;
+  /** The path of the open picture. */
+  image: string | null;
+  /** The value of every parameter. */
+  values: Record<string, ParamValue>;
+  /** Whether every effect group is enabled. */
+  enabled: Record<string, boolean>;
+  /** The comparison mode, the zoom and the divider. */
+  view: ViewState;
+}
+
 export type PreviewQuality = "fast" | "balanced" | "accurate";
 
 /** The longest edge of the preview, per quality preset. */

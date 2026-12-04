@@ -20,6 +20,8 @@ vi.mock("@/lib/ipc", () => ({
   renamePreset: vi.fn(),
   deletePreset: vi.fn(),
   configDir: vi.fn(),
+  getSession: vi.fn().mockResolvedValue(null),
+  setSession: vi.fn(),
 }));
 
 import * as ipc from "@/lib/ipc";

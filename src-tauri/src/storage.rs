@@ -1,4 +1,5 @@
-//! Persistence: custom presets, application settings and the recent files list.
+//! Persistence: custom presets, application settings, the session and the
+//! recent files list.
 
 use cyberpunk_engine::params::{StudioState, SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,70 @@ impl Default for Settings {
             recent_files: Vec::new(),
         }
     }
+}
+
+/// The view of the studio: the comparison mode, the zoom and the divider.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewState {
+    pub mode: String,
+    pub zoom: f64,
+    pub fit: bool,
+    pub wipe: f64,
+    pub focus: bool,
+}
+
+impl Default for ViewState {
+    fn default() -> Self {
+        Self {
+            mode: "wipe".into(),
+            zoom: 1.0,
+            fit: true,
+            wipe: 0.5,
+            focus: false,
+        }
+    }
+}
+
+/// The session of the studio: the open picture, the effect state and the view.
+///
+/// It is written whenever something changes, so the next launch finds the
+/// studio exactly as it was left.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionDocument {
+    /// The version of the parameter schema the values belong to.
+    pub schema: String,
+    /// The path of the open picture.
+    pub image: Option<String>,
+    /// The value of every parameter.
+    pub values: serde_json::Map<String, serde_json::Value>,
+    /// Whether every effect group is enabled.
+    pub enabled: serde_json::Map<String, serde_json::Value>,
+    /// The comparison mode, the zoom and the divider.
+    pub view: ViewState,
+}
+
+impl Default for SessionDocument {
+    fn default() -> Self {
+        Self {
+            schema: SCHEMA_VERSION.into(),
+            image: None,
+            values: serde_json::Map::new(),
+            enabled: serde_json::Map::new(),
+            view: ViewState::default(),
+        }
+    }
+}
+
+/// The size of the window.
+///
+/// It lives in a file of its own, so the window and the session never
+/// overwrite each other.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+pub struct WindowState {
+    pub width: u32,
+    pub height: u32,
 }
 
 /// A preset as shown in the sidebar.
@@ -109,6 +174,14 @@ impl Storage {
         self.root.join("settings.json")
     }
 
+    fn session_path(&self) -> PathBuf {
+        self.root.join("session.json")
+    }
+
+    fn window_path(&self) -> PathBuf {
+        self.root.join("window.json")
+    }
+
     /// Create the storage directories when needed.
     pub fn ensure_dirs(&self) -> Result<(), StorageError> {
         fs::create_dir_all(self.presets_dir())?;
@@ -131,8 +204,41 @@ impl Storage {
         write_atomic(&self.settings_path(), text.as_bytes())
     }
 
-    // -- recent files -----------------------------------------------------
+    // -- session ----------------------------------------------------------
 
+    /// The saved session, or the default one when there is none.
+    pub fn load_session(&self) -> SessionDocument {
+        let Ok(text) = fs::read_to_string(self.session_path()) else {
+            return SessionDocument::default();
+        };
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    /// Store the session of the studio.
+    pub fn save_session(&self, session: &SessionDocument) -> Result<(), StorageError> {
+        self.ensure_dirs()?;
+        let text = serde_json::to_string_pretty(session)
+            .map_err(|error| StorageError::Invalid(error.to_string()))?;
+        write_atomic(&self.session_path(), text.as_bytes())
+    }
+
+    // -- window -----------------------------------------------------------
+
+    /// The saved size of the window, if it was ever saved.
+    pub fn load_window(&self) -> Option<WindowState> {
+        let text = fs::read_to_string(self.window_path()).ok()?;
+        serde_json::from_str(&text).ok()
+    }
+
+    /// Store the size of the window.
+    pub fn save_window(&self, window: &WindowState) -> Result<(), StorageError> {
+        self.ensure_dirs()?;
+        let text =
+            serde_json::to_string(window).map_err(|error| StorageError::Invalid(error.to_string()))?;
+        write_atomic(&self.window_path(), text.as_bytes())
+    }
+
+    // -- recent files -----------------------------------------------------
     pub fn push_recent(&self, path: &Path) -> Result<Vec<String>, StorageError> {
         let mut settings = self.load_settings();
         let entry = path.to_string_lossy().to_string();

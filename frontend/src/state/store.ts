@@ -14,25 +14,16 @@ import {
   type PresetInfo,
   type PreviewQuality,
   type Schema,
+  type SessionDocument,
   type Settings,
   type StudioState,
-  type ViewMode,
+  type ViewState,
 } from "@/lib/types";
+import { stateFromSession, viewFromSession } from "@/lib/session";
 import * as ipc from "@/lib/ipc";
 
 /** Two edits of the same control within this window share one undo step. */
 const COALESCE_MS = 600;
-
-interface ViewState {
-  mode: ViewMode;
-  /** 0 = fit to the window, otherwise an absolute zoom factor. */
-  zoom: number;
-  fit: boolean;
-  /** The position of the wipe divider, 0 - 1. */
-  wipe: number;
-  /** The focus mode hides both side panels. */
-  focus: boolean;
-}
 
 interface StudioStore {
   schema: Schema | null;
@@ -55,7 +46,13 @@ interface StudioStore {
   presets: PresetInfo[];
   status: string;
 
+  /** The session of the last run, read at startup. */
+  session: SessionDocument | null;
+  /** Whether the session has been read back and put in place. */
+  sessionRestored: boolean;
+
   init: () => Promise<void>;
+  applySession: (session: SessionDocument) => void;
   setValue: (key: string, value: StudioState["values"][string]) => void;
   setGroupEnabled: (group: string, enabled: boolean) => void;
   resetGroup: (group: string) => void;
@@ -112,6 +109,8 @@ export const useStudio = create<StudioStore>((set, get) => ({
   settings: { ...defaultSettings },
   presets: [],
   status: "Ready",
+  session: null,
+  sessionRestored: false,
 
   init: async () => {
     // React's strict mode mounts the app twice; the second run must not start
@@ -119,23 +118,38 @@ export const useStudio = create<StudioStore>((set, get) => ({
     if (get().schema) return;
     if (!initialisation) {
       initialisation = (async () => {
-        const [schema, settings, presets] = await Promise.all([
+        const [schema, settings, presets, session] = await Promise.all([
           ipc.getSchema(),
           ipc.getSettings(),
           ipc.listPresets(),
+          ipc.getSession(),
         ]);
         set({
           schema,
           state: stateFromSchema(schema),
           settings: { ...defaultSettings, ...settings },
           presets,
+          session,
           status: "Ready",
+          // A studio without a session has nothing to restore.
+          sessionRestored: session === null,
         });
       })().finally(() => {
         initialisation = null;
       });
     }
     await initialisation;
+  },
+
+  applySession: (session) => {
+    const { schema } = get();
+    if (!schema) return;
+    set({
+      state: stateFromSession(schema, session),
+      view: viewFromSession(session),
+      session,
+      sessionRestored: true,
+    });
   },
 
   setValue: (key, value) => {

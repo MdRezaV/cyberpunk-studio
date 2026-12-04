@@ -34,6 +34,8 @@ const COMMANDS: { name: string; keys: string[] }[] = [
   { name: "get_settings", keys: [] },
   { name: "set_settings", keys: ["settings"] },
   { name: "push_recent", keys: ["path"] },
+  { name: "get_session", keys: [] },
+  { name: "set_session", keys: ["session"] },
   { name: "config_dir", keys: [] },
 ];
 
@@ -63,6 +65,14 @@ describe("the IPC bridge", () => {
     await ipc.getSettings();
     await ipc.setSettings(settings);
     await ipc.pushRecent("/tmp/a.png");
+    await ipc.getSession();
+    await ipc.setSession({
+      schema: "cyberpunk-studio/1",
+      image: "/tmp/a.png",
+      values: { saturation: 1 },
+      enabled: { color: true },
+      view: { mode: "wipe", zoom: 1, fit: true, wipe: 0.5, focus: false },
+    });
     await ipc.configDir();
 
     const calls = invoke.mock.calls as [string, Record<string, unknown>?][];

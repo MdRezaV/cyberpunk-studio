@@ -58,6 +58,23 @@ pnpm frontend:test    # vitest
 * Zoom / pan / fit, actual size, focus mode (`F11` hides the side panels).
 * Undo / redo with 600 ms coalescing of quick edits.
 
+**The session**
+
+The studio remembers what it was doing, so the next launch finds it as it was
+left:
+
+| What | Where |
+|---|---|
+| The open picture | `session.json` |
+| The value of every parameter and which effect groups are on | `session.json` |
+| The comparison mode, the zoom, the divider and the focus mode | `session.json` |
+| The preview quality, the export quality, EXIF, the last export folder, the recent files | `settings.json` |
+| The size of the window | `window.json` |
+
+The session is written whenever something changes (debounced by 250 ms) and read
+back at startup. A picture that has been moved or deleted in the meantime is
+simply skipped: the studio starts without it instead of failing.
+
 **Effect stack**
 
 All 15 groups are generated from the engine's parameter schema — the UI holds
@@ -191,15 +208,20 @@ pnpm test
 
 * `crates/cyberpunk-engine/tests/engine.rs` — 35 behavioural tests covering the
   pipeline order, every effect, quantisation, presets and the schema.
-* `src-tauri/tests/desktop.rs` — 21 tests covering the export encoders (format
+* `src-tauri/tests/desktop.rs` — 24 tests covering the export encoders (format
   detection, quality, EXIF embedding, atomic writes), the storage layer
-  (settings, recent files, preset CRUD and name validation), the image session
-  and the command bodies (open, preview, export).
+  (settings, the session, the window size, recent files, preset CRUD and name
+  validation), the image session and the command bodies (open, preview,
+  export).
 * `src-tauri/src/commands.rs` — the IPC contract: the command names and the
   camelCase argument keys are compared with the ones the frontend sends.
 * `frontend/src/state/store.test.ts` — store behaviour: undo/redo, edit
   coalescing, group resets, preset application.
 * `frontend/src/lib/ipc.test.ts` — the IPC contract from the frontend side.
+* `frontend/src/lib/session.test.ts` — the session: the saved values are put
+  back into the schema, unknown keys are dropped and a broken view is refused.
+* `frontend/src/components/app/canvas.test.tsx` — the canvas: the comparison
+  divider follows the pointer and the wheel zooms around it.
 
 ---
 

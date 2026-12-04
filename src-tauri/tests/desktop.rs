@@ -2,7 +2,7 @@
 
 use cyberpunk_studio_lib::export::{encode, write_atomic, OutputFormat};
 use cyberpunk_studio_lib::session::load_image;
-use cyberpunk_studio_lib::storage::{Storage, MAX_RECENT_FILES};
+use cyberpunk_studio_lib::storage::{Storage, WindowState, MAX_RECENT_FILES};
 use cyberpunk_studio_lib::{export_image_in, open_image_in, render_preview_in, AppState};
 use image::RgbImage;
 use std::path::{Path, PathBuf};
@@ -146,6 +146,70 @@ fn the_settings_round_trip() {
     let loaded = storage.load_settings();
     assert_eq!(loaded.export_quality, 80);
     assert!(loaded.preserve_exif);
+}
+
+#[test]
+fn the_session_round_trips() {
+    let directory = TempDir::new("session");
+    let storage = Storage::new(directory.path().to_path_buf());
+
+    // A studio that was never used has an empty session.
+    let session = storage.load_session();
+    assert!(session.image.is_none());
+    assert_eq!(session.view.mode, "wipe");
+    assert!(session.view.fit);
+
+    let mut session = storage.load_session();
+    session.image = Some("/tmp/night-market.png".into());
+    session
+        .values
+        .insert("saturation".into(), serde_json::json!(1.4));
+    session
+        .enabled
+        .insert("posterize".into(), serde_json::json!(true));
+    session.view.mode = "side_by_side".into();
+    session.view.wipe = 0.25;
+    session.view.zoom = 2.0;
+    storage.save_session(&session).expect("saving failed");
+
+    let loaded = storage.load_session();
+    assert_eq!(loaded.image.as_deref(), Some("/tmp/night-market.png"));
+    assert_eq!(loaded.values.get("saturation"), Some(&serde_json::json!(1.4)));
+    assert_eq!(loaded.enabled.get("posterize"), Some(&serde_json::json!(true)));
+    assert_eq!(loaded.view.mode, "side_by_side");
+    assert_eq!(loaded.view.wipe, 0.25);
+    assert_eq!(loaded.view.zoom, 2.0);
+}
+
+#[test]
+fn a_broken_session_falls_back_to_the_default() {
+    let directory = TempDir::new("broken-session");
+    let storage = Storage::new(directory.path().to_path_buf());
+    storage.ensure_dirs().unwrap();
+    std::fs::write(directory.path().join("session.json"), "{ not json").unwrap();
+
+    let session = storage.load_session();
+    assert!(session.image.is_none());
+    assert_eq!(session.view.mode, "wipe");
+}
+
+#[test]
+fn the_window_size_round_trips() {
+    let directory = TempDir::new("window");
+    let storage = Storage::new(directory.path().to_path_buf());
+
+    assert!(storage.load_window().is_none());
+
+    storage
+        .save_window(&WindowState {
+            width: 1280,
+            height: 800,
+        })
+        .expect("saving failed");
+
+    let window = storage.load_window().expect("the size was not saved");
+    assert_eq!(window.width, 1280);
+    assert_eq!(window.height, 800);
 }
 
 #[test]

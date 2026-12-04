@@ -15,6 +15,7 @@ import { PresetDialog } from "@/components/app/preset-dialog";
 import { StatusBar } from "@/components/app/status-bar";
 import { Toolbar } from "@/components/app/toolbar";
 import { usePreview } from "@/hooks/use-preview";
+import { useSession } from "@/hooks/use-session";
 import { useShortcuts } from "@/hooks/use-shortcuts";
 import * as ipc from "@/lib/ipc";
 import { useStudio } from "@/state/store";
@@ -27,6 +28,7 @@ export default function App() {
   const replaceSettings = useStudio((store) => store.replaceSettings);
   const refreshPresets = useStudio((store) => store.refreshPresets);
   const view = useStudio((store) => store.view);
+  const applySession = useStudio((store) => store.applySession);
 
   const [exportOpen, setExportOpen] = useState(false);
   const [presetPrompt, setPresetPrompt] = useState<
@@ -36,12 +38,7 @@ export default function App() {
   const objectUrl = useRef<string | null>(null);
 
   usePreview();
-
-  useEffect(() => {
-    init().catch((error) => {
-      setStatus(`Could not start the studio: ${String(error)}`);
-    });
-  }, [init, setStatus]);
+  useSession();
 
   // Release the object URL of the previous original image.
   useEffect(() => {
@@ -51,7 +48,7 @@ export default function App() {
   }, []);
 
   const openPath = useCallback(
-    async (path: string) => {
+    async (path: string, quiet = false) => {
       try {
         const info = await ipc.openImage(path);
         setImage(info, null);
@@ -69,13 +66,46 @@ export default function App() {
 
         setStatus(`Opened ${info.name}`);
         replaceSettings(await ipc.getSettings());
+        return true;
       } catch (error) {
-        toast.error("Could not open the image", { description: String(error) });
-        setStatus(`Could not open the image: ${String(error)}`);
+        if (!quiet) {
+          toast.error("Could not open the image", { description: String(error) });
+          setStatus(`Could not open the image: ${String(error)}`);
+        }
+        return false;
       }
     },
     [setImage, setStatus, replaceSettings],
   );
+
+  useEffect(() => {
+    let cancelled = false;
+
+    init()
+      .then(async () => {
+        const session = useStudio.getState().session;
+        // Nothing to restore, or another mount got here first.
+        if (!session || cancelled || useStudio.getState().sessionRestored) return;
+
+        // The effect settings and the view come back first, so the picture
+        // is graded with them right away.
+        applySession(session);
+
+        if (!session.image) return;
+        const opened = await openPath(session.image, true);
+        if (!opened && !cancelled) {
+          setStatus("The last picture could not be opened");
+        }
+      })
+      .catch((error) => {
+        setStatus(`Could not start the studio: ${String(error)}`);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [init, setStatus, applySession, openPath]);
+
 
   const openFile = useCallback(async () => {
     const selected = await open({
