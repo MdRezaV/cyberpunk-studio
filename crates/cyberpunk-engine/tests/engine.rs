@@ -1,0 +1,410 @@
+//! Behavioural tests for the Cyberpunk engine.
+
+use cyberpunk_engine::effects::{color, geometry, glow, noise, pixel_sort};
+use cyberpunk_engine::params::{self, StudioState, Value};
+use cyberpunk_engine::pipeline::{process, EngineParams};
+use cyberpunk_engine::presets::{builtin_names, builtin_preset};
+use cyberpunk_engine::quantize::{self, Dither, QuantMethod};
+use image::RgbImage;
+
+/// A deterministic test image: a colour gradient with a bright block.
+fn sample() -> RgbImage {
+    let mut image = RgbImage::new(32, 24);
+    for (x, y, pixel) in image.enumerate_pixels_mut() {
+        let r = (x * 8) as u8;
+        let g = (y * 10) as u8;
+        let b = ((x + y) * 4) as u8;
+        *pixel = image::Rgb([r, g, b]);
+    }
+    for y in 4..12 {
+        for x in 4..12 {
+            image.put_pixel(x, y, image::Rgb([240, 240, 240]));
+        }
+    }
+    image
+}
+
+fn pixel_at(image: &RgbImage, x: u32, y: u32) -> [u8; 3] {
+    image.get_pixel(x, y).0
+}
+
+#[test]
+fn saturation_of_one_is_a_no_op() {
+    let image = sample();
+    assert_eq!(color::saturation(&image, 1.0), image);
+}
+
+#[test]
+fn saturation_zero_is_greyscale() {
+    let image = sample();
+    let grey = color::saturation(&image, 0.0);
+    for pixel in grey.pixels() {
+        assert_eq!(pixel.0[0], pixel.0[1]);
+        assert_eq!(pixel.0[1], pixel.0[2]);
+    }
+}
+
+#[test]
+fn saturation_boosts_colour_distance() {
+    let image = sample();
+    let boosted = color::saturation(&image, 2.0);
+    let before = pixel_at(&image, 20, 2);
+    let after = pixel_at(&boosted, 20, 2);
+    let spread_before = (before[0] as i32 - before[2] as i32).abs();
+    let spread_after = (after[0] as i32 - after[2] as i32).abs();
+    assert!(spread_after > spread_before);
+}
+
+#[test]
+fn posterize_reduces_the_colour_depth() {
+    let image = sample();
+    let posterized = color::posterize(&image, 2);
+    for pixel in posterized.pixels() {
+        for channel in pixel.0 {
+            assert_eq!(channel % 64, 0, "channel {channel} is not a 2 bit value");
+        }
+    }
+    assert_eq!(color::posterize(&image, 8), image);
+}
+
+#[test]
+fn pixelate_of_one_keeps_the_image() {
+    let image = sample();
+    assert_eq!(geometry::pixelate(&image, 1), image);
+}
+
+#[test]
+fn pixelate_reduces_the_number_of_colours() {
+    let image = sample();
+    let pixelated = geometry::pixelate(&image, 8);
+    let mut before = std::collections::HashSet::new();
+    let mut after = std::collections::HashSet::new();
+    for pixel in image.pixels() {
+        before.insert(pixel.0);
+    }
+    for pixel in pixelated.pixels() {
+        after.insert(pixel.0);
+    }
+    assert!(after.len() < before.len());
+    // Every block of 8x8 pixels shares one colour.
+    assert_eq!(pixel_at(&pixelated, 0, 0), pixel_at(&pixelated, 7, 7));
+}
+
+#[test]
+fn chromatic_aberration_shifts_the_channels() {
+    let image = sample();
+    let shifted = geometry::chromatic_aberration(&image, 3);
+    assert_ne!(pixel_at(&image, 10, 5), pixel_at(&shifted, 10, 5));
+    assert_eq!(geometry::chromatic_aberration(&image, 0), image);
+}
+
+#[test]
+fn scanlines_darken_every_second_row() {
+    let image = sample();
+    let scanned = geometry::scanlines(&image, 0.5);
+    for x in 0..32 {
+        // Even rows keep their brightness, odd rows fade towards black.
+        assert_eq!(pixel_at(&scanned, x, 0), pixel_at(&image, x, 0));
+        let odd = pixel_at(&scanned, x, 1);
+        let original = pixel_at(&image, x, 1);
+        assert!(odd[1] < original[1], "odd rows must be darker");
+    }
+}
+
+#[test]
+fn vignette_darkens_the_corners() {
+    let image = sample();
+    let vignetted = geometry::vignette(&image, 0.8);
+    let centre = pixel_at(&vignetted, 16, 12);
+    let corner = pixel_at(&vignetted, 0, 0);
+    assert!(corner[0] < centre[0], "the corner must be darker than the centre");
+}
+
+#[test]
+fn gradient_map_maps_luminance_onto_the_ramp() {
+    let image = RgbImage::from_pixel(4, 1, image::Rgb([0, 0, 0]));
+    let stops = vec![[0, 0, 0], [255, 0, 0]];
+    let mapped = color::gradient_map(&image, &stops);
+    assert_eq!(pixel_at(&mapped, 0, 0), [0, 0, 0]);
+
+    let mut bright = RgbImage::from_pixel(4, 1, image::Rgb([255, 255, 255]));
+    let mapped = color::gradient_map(&bright, &stops);
+    assert_eq!(pixel_at(&mapped, 0, 0), [255, 0, 0]);
+
+    // Fewer than two stops leaves the image untouched.
+    bright = RgbImage::from_pixel(4, 1, image::Rgb([10, 20, 30]));
+    assert_eq!(color::gradient_map(&bright, &[[1, 2, 3]]), bright);
+}
+
+#[test]
+fn neon_edge_leaves_flat_images_alone() {
+    let flat = RgbImage::from_pixel(16, 16, image::Rgb([30, 30, 30]));
+    let result = glow::neon_edge(&flat, [255, 0, 255], 100, 4);
+    assert_eq!(result, flat);
+}
+
+#[test]
+fn neon_edge_lights_up_an_edge() {
+    let mut image = RgbImage::from_pixel(16, 16, image::Rgb([10, 10, 10]));
+    for y in 0..16 {
+        image.put_pixel(8, y, image::Rgb([250, 250, 250]));
+    }
+    let result = glow::neon_edge(&image, [255, 0, 255], 40, 2);
+    let lit = pixel_at(&result, 8, 8);
+    assert!(lit[0] > 10, "the edge must glow, got {lit:?}");
+}
+
+#[test]
+fn bloom_brightens_bright_areas() {
+    let mut image = RgbImage::from_pixel(16, 16, image::Rgb([20, 20, 20]));
+    image.put_pixel(8, 8, image::Rgb([255, 255, 255]));
+    let result = glow::bloom(&image, 200, 4, 1.0);
+    assert!(pixel_at(&result, 8, 8)[0] >= 255);
+    assert!(pixel_at(&result, 7, 8)[0] > 20, "the halo must bleed");
+}
+
+#[test]
+fn bloom_of_zero_is_a_no_op() {
+    let image = sample();
+    assert_eq!(glow::bloom(&image, 200, 8, 0.0), image);
+}
+
+#[test]
+fn pixel_sort_orders_by_luminance() {
+    let mut image = RgbImage::from_pixel(1, 4, image::Rgb([0, 0, 0]));
+    image.put_pixel(0, 0, image::Rgb([10, 10, 10]));
+    image.put_pixel(0, 1, image::Rgb([250, 250, 250]));
+    image.put_pixel(0, 2, image::Rgb([100, 100, 100]));
+    image.put_pixel(0, 3, image::Rgb([50, 50, 50]));
+    let sorted = pixel_sort::pixel_sort(
+        &image,
+        pixel_sort::SortDirection::Vertical,
+        0,
+        pixel_sort::SortMask::All,
+    );
+    let luma: Vec<u8> = (0..4).map(|y| pixel_at(&sorted, 0, y)[0]).collect();
+    assert!(luma.windows(2).all(|pair| pair[0] <= pair[1]), "{luma:?}");
+}
+
+#[test]
+fn noise_is_reproducible_for_the_same_seed() {
+    let image = sample();
+    let first = noise::gaussian_noise(&image, 0.2, 42);
+    let second = noise::gaussian_noise(&image, 0.2, 42);
+    assert_eq!(first, second);
+    let other = noise::gaussian_noise(&image, 0.2, 43);
+    assert_ne!(first, other);
+}
+
+#[test]
+fn noise_of_zero_is_a_no_op() {
+    let image = sample();
+    assert_eq!(noise::gaussian_noise(&image, 0.0, 1), image);
+}
+
+#[test]
+fn glitch_shifts_rows() {
+    let image = sample();
+    let glitched = noise::glitch(&image, 1.0, 7);
+    assert_ne!(glitched, image);
+}
+
+#[test]
+fn vhs_tracking_wobbles_the_rows() {
+    let image = sample();
+    let vhs = noise::vhs_tracking(&image, 1.0, 0.02, 11);
+    assert_ne!(vhs, image);
+}
+
+#[test]
+fn quantizers_respect_the_palette_size() {
+    let image = sample();
+    for method in [
+        QuantMethod::SmartMostUsed,
+        QuantMethod::MostUsed,
+        QuantMethod::Median,
+        QuantMethod::Octree,
+    ] {
+        let palette = quantize::palette_for(&image, 8, method);
+        assert!(!palette.is_empty(), "{method:?} produced no palette");
+        assert!(palette.len() <= 8, "{method:?} produced {} colours", palette.len());
+    }
+}
+
+#[test]
+fn quantization_reduces_the_colour_count() {
+    let image = sample();
+    let mut before = std::collections::HashSet::new();
+    for pixel in image.pixels() {
+        before.insert(pixel.0);
+    }
+    let quantized = quantize::quantize_image(&image, 4, Dither::None, None, QuantMethod::SmartMostUsed);
+    let mut after = std::collections::HashSet::new();
+    for pixel in quantized.pixels() {
+        after.insert(pixel.0);
+    }
+    assert!(after.len() <= 4, "expected at most 4 colours, got {}", after.len());
+}
+
+#[test]
+fn a_custom_palette_is_honoured() {
+    let image = sample();
+    let palette = vec![[255, 0, 255], [0, 255, 0]];
+    let quantized =
+        quantize::quantize_image(&image, 25, Dither::None, Some(&palette), QuantMethod::Auto);
+    for pixel in quantized.pixels() {
+        assert!(
+            pixel.0 == [255, 0, 255] || pixel.0 == [0, 255, 0],
+            "unexpected colour {:?}",
+            pixel.0
+        );
+    }
+}
+
+#[test]
+fn dithering_is_deterministic() {
+    let image = sample();
+    let first = quantize::quantize_image(&image, 4, Dither::Floydsteinberg, None, QuantMethod::Median);
+    let second = quantize::quantize_image(&image, 4, Dither::Floydsteinberg, None, QuantMethod::Median);
+    assert_eq!(first, second);
+}
+
+#[test]
+fn the_default_state_matches_the_schema() {
+    let state = StudioState::default_state();
+    assert_eq!(state.get("saturation"), Some(&Value::Float(1.0)));
+    assert_eq!(state.get("pixel_size"), Some(&Value::Int(10)));
+    assert_eq!(state.get("colors"), Some(&Value::Int(25)));
+    assert!(state.is_enabled("quantize"));
+    assert!(!state.is_enabled("posterize"));
+    assert!(!state.is_enabled("neon"));
+}
+
+#[test]
+fn disabled_groups_fall_back_to_the_neutral_value() {
+    let mut state = StudioState::default_state();
+    state.set("pixel_size", 40);
+    state.set_enabled("pixelate", false);
+    let params = EngineParams::from_state(&state);
+    assert_eq!(params.pixel_size, 1);
+}
+
+#[test]
+fn optional_stages_are_skipped_when_disabled() {
+    let mut state = StudioState::default_state();
+    state.set("posterize", Value::Int(4));
+    state.set_enabled("posterize", false);
+    let params = EngineParams::from_state(&state);
+    assert!(params.posterize.is_none());
+}
+
+#[test]
+fn the_pipeline_runs_every_enabled_stage() {
+    let mut state = StudioState::default_state();
+    state.set("posterize", Value::Int(3));
+    state.set_enabled("posterize", true);
+    state.set("halftone", Value::Int(4));
+    state.set_enabled("halftone", true);
+    state.set("bloom_threshold", Value::Int(100));
+    state.set_enabled("bloom", true);
+    state.set("gradient_map", Value::Text("000000,ff00ff".into()));
+    state.set_enabled("gradient", true);
+    state.set("pixel_sort_direction", Value::Text("horizontal".into()));
+    state.set_enabled("pixelsort", true);
+
+    let image = sample();
+    let result = cyberpunk_engine::process_state(&image, &state);
+    assert_eq!(result.dimensions(), image.dimensions());
+    assert_ne!(result, image);
+}
+
+#[test]
+fn the_pipeline_is_deterministic_for_the_same_state() {
+    let image = sample();
+    let mut state = StudioState::default_state();
+    state.set("noise", Value::Float(0.3));
+    let first = cyberpunk_engine::process_state(&image, &state);
+    let second = cyberpunk_engine::process_state(&image, &state);
+    assert_eq!(first, second);
+}
+
+#[test]
+fn every_builtin_preset_can_be_applied() {
+    for name in builtin_names() {
+        let preset = builtin_preset(&name).expect("preset exists");
+        let state = params::state_from_preset(&preset);
+        let image = sample();
+        let result = cyberpunk_engine::process_state(&image, &state);
+        assert_eq!(result.dimensions(), image.dimensions(), "preset {name} failed");
+    }
+}
+
+#[test]
+fn the_cyberpunk_preset_enables_the_neon_glow() {
+    let preset = builtin_preset("cyberpunk").unwrap();
+    let state = params::state_from_preset(&preset);
+    assert!(state.is_enabled("neon"));
+    assert_eq!(state.get("neon_edge"), Some(&Value::Text("ff00ff".into())));
+    assert_eq!(state.get("pixel_size"), Some(&Value::Int(12)));
+}
+
+#[test]
+fn state_round_trips_through_json() {
+    let mut state = StudioState::default_state();
+    state.set("saturation", Value::Float(1.8));
+    state.set("gradient_map", Value::Text("000000,ffffff".into()));
+    state.set_enabled("gradient", true);
+    let json = state.to_json();
+    let restored = StudioState::from_json(&json);
+    assert_eq!(restored.signature(), state.signature());
+}
+
+#[test]
+fn unknown_keys_are_ignored_when_loading() {
+    let json = serde_json::json!({
+        "values": { "saturation": 2.0, "not_a_parameter": 5 },
+        "enabled": { "quantize": true, "not_a_group": true }
+    });
+    let state = StudioState::from_json(&json);
+    assert_eq!(state.get("saturation"), Some(&Value::Float(2.0)));
+    assert!(state.get("not_a_parameter").is_none());
+}
+
+#[test]
+fn hex_colours_are_parsed_leniently() {
+    assert_eq!(params::parse_hex("#ff00ff"), Some([255, 0, 255]));
+    assert_eq!(params::parse_hex("ff00ff"), Some([255, 0, 255]));
+    assert_eq!(params::parse_hex("#f0f"), Some([255, 0, 255]));
+    assert_eq!(params::parse_hex("nonsense"), None);
+    assert_eq!(
+        params::parse_palette("ff00ff, 00ff00"),
+        Some(vec![[255, 0, 255], [0, 255, 0]])
+    );
+}
+
+#[test]
+fn the_engine_clamps_out_of_range_values() {
+    let mut state = StudioState::default_state();
+    state.set("colors", Value::Int(9000));
+    state.set("saturation", Value::Float(99.0));
+    let params = EngineParams::from_state(&state);
+    assert_eq!(params.colors, 256);
+    assert_eq!(params.saturation, 5.0);
+}
+
+#[test]
+fn process_uses_the_given_parameters() {
+    let image = sample();
+    let mut params = EngineParams::from_state(&StudioState::default_state());
+    params.pixel_size = 1;
+    params.noise = 0.0;
+    params.glitch = 0.0;
+    params.vhs_tracking = 0.0;
+    params.saturation = 1.0;
+    params.colors = 256;
+    params.quant_method = QuantMethod::Auto;
+    params.dither = Dither::None;
+    params.quantize_enabled = false;
+    let result = process(&image, &params, 1);
+    assert_eq!(result, image);
+}
