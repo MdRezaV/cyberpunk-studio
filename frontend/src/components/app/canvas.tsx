@@ -45,6 +45,11 @@ export function Canvas() {
     setPan({ x: 0, y: 0 });
   }, [image?.path]);
 
+  // Fitting the picture to the window recenters it.
+  useEffect(() => {
+    if (view.fit) setPan({ x: 0, y: 0 });
+  }, [view.fit]);
+
   const onPointerDown = useCallback(
     (event: React.PointerEvent) => {
       if (event.button !== 0 && event.button !== 1) return;
@@ -77,14 +82,37 @@ export function Canvas() {
     }
   }, []);
 
+  /**
+   * The wheel zooms around the pointer: the point under the cursor stays
+   * under the cursor, so the detail you are looking at is the detail you
+   * get closer to.
+   */
   const onWheel = useCallback(
     (event: React.WheelEvent) => {
       event.preventDefault();
+      const element = container.current;
+      if (!element) return;
+
       const factor = event.deltaY < 0 ? 1.1 : 1 / 1.1;
       const next = Math.min(8, Math.max(0.1, scale * factor));
+      if (next === scale) return;
+
+      const rect = element.getBoundingClientRect();
+      const centreX = rect.left + rect.width / 2;
+      const centreY = rect.top + rect.height / 2;
+      const ratio = next / scale;
+
+      // The pointer, measured from the middle of the picture.
+      const offsetX = event.clientX - (centreX + pan.x);
+      const offsetY = event.clientY - (centreY + pan.y);
+
+      setPan({
+        x: event.clientX - centreX - offsetX * ratio,
+        y: event.clientY - centreY - offsetY * ratio,
+      });
       setView({ fit: false, zoom: next });
     },
-    [scale, setView],
+    [scale, pan.x, pan.y, setView],
   );
 
   /**
