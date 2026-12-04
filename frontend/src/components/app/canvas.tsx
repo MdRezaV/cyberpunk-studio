@@ -13,9 +13,11 @@ export function Canvas() {
   const setView = useStudio((store) => store.setView);
 
   const container = useRef<HTMLDivElement | null>(null);
+  const stage = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragging = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const wiping = useRef(false);
 
   useLayoutEffect(() => {
     const element = container.current;
@@ -69,7 +71,10 @@ export function Canvas() {
 
   const onPointerUp = useCallback((event: React.PointerEvent) => {
     dragging.current = null;
-    (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    const element = event.currentTarget as HTMLElement;
+    if (element.hasPointerCapture(event.pointerId)) {
+      element.releasePointerCapture(event.pointerId);
+    }
   }, []);
 
   const onWheel = useCallback(
@@ -82,25 +87,70 @@ export function Canvas() {
     [scale, setView],
   );
 
+  /**
+   * The divider is measured against the picture, not against the canvas:
+   * the picture is scaled and centred, so the canvas would put the divider
+   * somewhere else entirely.
+   */
+  const wipeRatio = useCallback(
+    (clientX: number) => {
+      const stageRect = stage.current?.getBoundingClientRect();
+      const rect =
+        stageRect && stageRect.width > 0
+          ? stageRect
+          : container.current?.getBoundingClientRect();
+      if (!rect || rect.width === 0) return null;
+      return Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    },
+    [],
+  );
+
   const setWipe = useCallback(
     (clientX: number) => {
-      const rect = container.current?.getBoundingClientRect();
-      if (!rect) return;
-      const ratio = (clientX - rect.left) / rect.width;
-      setView({ wipe: Math.min(1, Math.max(0, ratio)) });
+      const ratio = wipeRatio(clientX);
+      if (ratio === null) return;
+      setView({ wipe: ratio });
     },
-    [setView],
+    [setView, wipeRatio],
   );
 
   const onWipePointerDown = (event: React.PointerEvent) => {
     event.stopPropagation();
+    event.preventDefault();
+    wiping.current = true;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
     setWipe(event.clientX);
   };
 
   const onWipePointerMove = (event: React.PointerEvent) => {
-    if (!dragging.current) return;
+    if (!wiping.current) return;
     setWipe(event.clientX);
+  };
+
+  const onWipePointerUp = (event: React.PointerEvent) => {
+    wiping.current = false;
+    const element = event.currentTarget as HTMLElement;
+    if (element.hasPointerCapture(event.pointerId)) {
+      element.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  // The divider moves with the arrow keys, one percent or ten with shift.
+  const onWipeKeyDown = (event: React.KeyboardEvent) => {
+    const step = event.shiftKey ? 0.1 : 0.01;
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      event.preventDefault();
+      setView({ wipe: Math.max(0, view.wipe - step) });
+    } else if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      event.preventDefault();
+      setView({ wipe: Math.min(1, view.wipe + step) });
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setView({ wipe: 0 });
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setView({ wipe: 1 });
+    }
   };
 
   if (!image) {
@@ -143,7 +193,7 @@ export function Canvas() {
             <ImageFrame url={source} width={width} height={height} label="Processed" />
           </div>
         ) : (
-          <div className="relative">
+          <div className="relative" ref={stage}>
             {view.mode !== "processed" && originalUrl ? (
               <img
                 src={originalUrl}
@@ -170,16 +220,31 @@ export function Canvas() {
 
             {view.mode === "wipe" ? (
               <div
-                className="pointer-events-none absolute inset-y-0 w-px bg-primary"
+                className="pointer-events-none absolute inset-y-0 z-10"
                 style={{ left: `${wipePercent}%` }}
               >
+                <div className="absolute inset-y-0 -left-px w-px bg-primary" />
+
+                {/* The grab area is a strip around the line, so the divider
+                    can be caught anywhere along it. */}
                 <div
                   data-wipe-handle
+                  role="slider"
+                  tabIndex={0}
+                  aria-label="Comparison divider"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(wipePercent)}
+                  aria-valuetext={`${Math.round(wipePercent)}% processed`}
                   onPointerDown={onWipePointerDown}
                   onPointerMove={onWipePointerMove}
-                  onPointerUp={onPointerUp}
-                  className="pointer-events-auto absolute top-1/2 left-1/2 size-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-primary bg-background"
-                />
+                  onPointerUp={onWipePointerUp}
+                  onPointerCancel={onWipePointerUp}
+                  onKeyDown={onWipeKeyDown}
+                  className="pointer-events-auto absolute inset-y-0 -left-2 w-4 cursor-ew-resize touch-none outline-none"
+                >
+                  <span className="pointer-events-none absolute top-1/2 left-1/2 size-8 -translate-x-1/2 -translate-y-1/2 rounded-full border border-primary bg-background transition-transform focus-visible:ring-2 focus-visible:ring-ring" />
+                </div>
               </div>
             ) : null}
           </div>
