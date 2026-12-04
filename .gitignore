@@ -5,8 +5,5 @@
 **/.vite
 .DS_Store
 *.log
-
-# Python leftovers of the previous implementation
-__pycache__/
-.venv/
-.idea/
+*.tsbuildinfo
+/src-tauri/gen

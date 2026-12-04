@@ -1,0 +1,18 @@
+{
+  "name": "cyberpunk-studio",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Retro-futuristic image effects workstation (Tauri + Rust + React)",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "frontend:dev": "pnpm --dir frontend dev",
+    "frontend:build": "pnpm --dir frontend build",
+    "frontend:test": "pnpm --dir frontend test",
+    "engine:test": "cargo test -p cyberpunk-engine",
+    "test": "cargo test -p cyberpunk-engine && pnpm --dir frontend test"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
