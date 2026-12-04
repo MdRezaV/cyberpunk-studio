@@ -183,7 +183,7 @@ function DropdownMenuShortcut({
     <span
       data-slot="dropdown-menu-shortcut"
       className={cn(
-        "ml-auto text-xs tracking-widest text-muted-foreground",
+        "ml-auto rounded border border-border px-1 py-0.5 font-mono text-[10px] leading-none text-muted-foreground",
         className
       )}
       {...props}

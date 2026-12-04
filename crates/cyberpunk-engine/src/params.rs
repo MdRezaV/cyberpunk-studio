@@ -242,7 +242,7 @@ pub struct EffectGroup {
     pub icon: String,
     pub params: Vec<ParamSpec>,
     pub default_enabled: bool,
-    /// Accent colour key ("cyan", "magenta", "violet", "teal").
+    /// Accent color key ("cyan", "magenta", "violet", "teal").
     pub accent: String,
 }
 
@@ -272,7 +272,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "color",
             "Color & Saturation",
-            "Global colour grading of the image.",
+            "Global color grading of the image.",
             "color",
             "cyan",
             true,
@@ -282,15 +282,15 @@ pub fn param_groups() -> Vec<EffectGroup> {
                 .default(1.0)
                 .neutral(1.0)
                 .desc(
-                    "Multiplier for the colour saturation. 1.00 keeps the original, \
-                     0.00 turns the image greyscale, values above 1.00 boost the colours.",
+                    "Multiplier for the color saturation. 1.00 keeps the original, \
+                     0.00 turns the image grayscale, values above 1.00 boost the colors.",
                 )
                 .target("adjust_image_saturation(img, saturation)")],
         ),
         group(
             "posterize",
             "Posterize",
-            "Reduces the colour depth per channel for a retro print look.",
+            "Reduces the color depth per channel for a retro print look.",
             "posterize",
             "violet",
             false,
@@ -298,7 +298,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
                 .range(1.0, 8.0, 1.0)
                 .unit("bits")
                 .desc(
-                    "Bits kept per colour channel - the engine posterises each channel to \
+                    "Bits kept per color channel - the engine posterizes each channel to \
                      this depth. 1 bit is pure black & white, 8 bits is the full range.",
                 )
                 .target("apply_color_posterization(img, posterize)")],
@@ -334,14 +334,14 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .unit("colors")
                     .default(25)
                     .neutral(256)
-                    .desc("How many colours the image is reduced to (2 - 256).")
+                    .desc("How many colors the image is reduced to (2 - 256).")
                     .target("quantize_image_colors(img, colors, dither, palette)"),
                 ParamSpec::new("dither", "Dithering", ParamKind::Enum, "quantize")
                     .choices(&["none", "floydsteinberg", "ordered"])
                     .default("floydsteinberg")
                     .neutral("none")
                     .desc(
-                        "How the extra colours are faked. none keeps hard colour edges, \
+                        "How the extra colors are faked. none keeps hard color edges, \
                          floydsteinberg diffuses the error between neighbouring pixels, \
                          ordered uses a Bayer matrix.",
                     )
@@ -359,7 +359,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .advanced()
                     .placeholder("ff00ff,00ff00,0000ff")
                     .desc(
-                        "Optional comma separated hex colours (ff00ff,00ff00). When set it \
+                        "Optional comma separated hex colors (ff00ff,00ff00). When set it \
                          overrides the palette computed by the method above.",
                     )
                     .target("quantize_image_colors(img, colors, dither, palette)"),
@@ -402,7 +402,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "noise",
             "Noise & Grain",
-            "Adds analogue film grain to the image.",
+            "Adds analog film grain to the image.",
             "noise",
             "violet",
             true,
@@ -421,14 +421,14 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "neon",
             "Neon Edge Glow",
-            "Glows the detected edges in a neon colour.",
+            "Glows the detected edges in a neon color.",
             "neon",
             "magenta",
             false,
             vec![
                 ParamSpec::new("neon_edge", "Glow Color", ParamKind::Hex, "neon")
                     .placeholder("#ff00ff")
-                    .desc("Hex colour of the glow (for example #ff00ff).")
+                    .desc("Hex color of the glow (for example #ff00ff).")
                     .target("apply_neon_edge_glow(img, neon_edge, neon_threshold, neon_radius)"),
                 ParamSpec::new("neon_threshold", "Threshold", ParamKind::Int, "neon")
                     .range(0.0, 255.0, 1.0)
@@ -482,7 +482,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "vhs",
             "VHS Tracking",
-            "Wobbling tape tracking errors with colour bleed.",
+            "Wobbling tape tracking errors with color bleed.",
             "vhs",
             "teal",
             true,
@@ -495,7 +495,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .neutral(0.0)
                     .desc(
                         "Strength of the horizontal tracking wobble. Above 50 % the tape \
-                         also bleeds colour.",
+                         also bleeds color.",
                     )
                     .target("apply_vhs_tracking_distortion(img, vhs_tracking, vhs_wave_freq)"),
                 ParamSpec::new("vhs_wave_freq", "Frequency", ParamKind::Float, "vhs")
@@ -533,7 +533,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .default(false)
                     .neutral(false)
                     .advanced()
-                    .desc("Render the dot screen in greyscale instead of RGB.")
+                    .desc("Render the dot screen in grayscale instead of RGB.")
                     .target("apply_halftone_pattern(img, halftone, halftone_angle, halftone_grayscale)"),
             ],
         ),
@@ -571,7 +571,7 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "pixelsort",
             "Pixel Sorting",
-            "Sorts pixels by luminance - long smears of colour.",
+            "Sorts pixels by luminance - long smears of color.",
             "pixelsort",
             "violet",
             false,
@@ -599,14 +599,14 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "gradient",
             "Gradient Map",
-            "Remaps luminance onto a custom colour ramp.",
+            "Remaps luminance onto a custom color ramp.",
             "gradient",
             "cyan",
             false,
             vec![ParamSpec::new("gradient_map", "Stops", ParamKind::Colors, "gradient")
                 .placeholder("000000,ff00ff,00ffff")
                 .desc(
-                    "Comma separated hex colours, at least two, ordered from the darkest to \
+                    "Comma separated hex colors, at least two, ordered from the darkest to \
                      the brightest stop of the ramp.",
                 )
                 .target("apply_luminance_gradient_map(img, gradient_map)")],
@@ -752,7 +752,7 @@ pub fn spec_for(key: &str) -> Option<&'static ParamSpec> {
         .find(|spec| spec.key == key)
 }
 
-/// Canonical, comma separated representation of a colour collection.
+/// Canonical, comma separated representation of a color collection.
 pub fn hex_list(value: &str) -> Option<Vec<String>> {
     let parts: Vec<String> = value
         .split(',')
@@ -766,7 +766,7 @@ pub fn hex_list(value: &str) -> Option<Vec<String>> {
     }
 }
 
-/// Parse a hex colour (`#rrggbb`, `rrggbb`, `#rgb`, `rgb`).
+/// Parse a hex color (`#rrggbb`, `rrggbb`, `#rgb`, `rgb`).
 pub fn parse_hex(value: &str) -> Option<[u8; 3]> {
     let mut cleaned = value.trim().trim_start_matches('#').to_string();
     if cleaned.len() == 3 {
@@ -781,7 +781,7 @@ pub fn parse_hex(value: &str) -> Option<[u8; 3]> {
     Some([r, g, b])
 }
 
-/// Parse a comma separated list of hex colours.
+/// Parse a comma separated list of hex colors.
 pub fn parse_palette(value: &str) -> Option<Vec<[u8; 3]>> {
     let parts = hex_list(value)?;
     let mut out = Vec::with_capacity(parts.len());

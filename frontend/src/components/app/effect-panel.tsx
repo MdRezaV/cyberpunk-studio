@@ -5,8 +5,8 @@
 
 import { useState } from "react";
 import { ChevronDown, RotateCcw } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Switch } from "@/components/ui/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -27,33 +27,40 @@ export function EffectPanel() {
   const activeCount = schema.groups.filter((group) => state.enabled[group.id]).length;
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
-        <div className="flex items-center gap-2">
-          <h2 className="text-sm font-semibold tracking-wide uppercase">Effect stack</h2>
-          <Badge variant="secondary" className="text-[10px] tabular-nums">
-            {activeCount}/{schema.groups.length}
-          </Badge>
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-4">
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-sm font-medium">Effect stack</h2>
+          <span className="text-xs tabular-nums text-muted-foreground">
+            {activeCount} of {schema.groups.length} enabled
+          </span>
         </div>
-        <Button variant="ghost" size="sm" className="h-7 text-xs" onClick={resetAll}>
-          <RotateCcw className="mr-1 h-3 w-3" />
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2 text-xs text-muted-foreground"
+          onClick={resetAll}
+        >
+          <RotateCcw className="size-4" />
           Reset all
         </Button>
       </div>
 
-      <div className="cyber-scroll flex-1 overflow-y-auto px-3 py-2">
-        {schema.groups.map((group) => (
-          <EffectGroupCard
-            key={group.id}
-            group={group}
-            enabled={state.enabled[group.id] ?? group.default_enabled}
-            values={state.values}
-            onToggle={(next) => setGroupEnabled(group.id, next)}
-            onChange={(key, value) => setValue(key, value)}
-            onReset={() => resetGroup(group.id)}
-          />
-        ))}
-      </div>
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="space-y-2 px-3 py-3">
+          {schema.groups.map((group) => (
+            <EffectGroupCard
+              key={group.id}
+              group={group}
+              enabled={state.enabled[group.id] ?? group.default_enabled}
+              values={state.values}
+              onToggle={(next) => setGroupEnabled(group.id, next)}
+              onChange={(key, value) => setValue(key, value)}
+              onReset={() => resetGroup(group.id)}
+            />
+          ))}
+        </div>
+      </ScrollArea>
     </div>
   );
 }
@@ -82,39 +89,41 @@ function EffectGroupCard({
 
   return (
     <section
-      className={`mb-2 overflow-hidden rounded-md border transition-colors ${
+      className={`overflow-hidden rounded-md border transition-colors ${
         enabled ? "border-border bg-card/60" : "border-border/50 bg-card/20"
       }`}
     >
-      <header className="flex items-center gap-2 px-3 py-2">
+      <header className="group/header flex h-9 items-center gap-2 px-3">
         <Button
           variant="ghost"
           size="icon"
-          className="h-6 w-6 shrink-0"
+          className="size-6 shrink-0 text-muted-foreground"
           onClick={() => setOpen((value) => !value)}
-          aria-label={open ? "Collapse the group" : "Expand the group"}
+          aria-label={open ? `Collapse ${group.title}` : `Expand ${group.title}`}
+          aria-expanded={open}
         >
           <ChevronDown
-            className={`h-3.5 w-3.5 transition-transform ${open ? "" : "-rotate-90"}`}
+            className={`size-4 transition-transform ${open ? "" : "-rotate-90"}`}
           />
         </Button>
 
-        <div className="min-w-0 flex-1">
-          <h3 className={`truncate text-xs font-semibold ${enabled ? "" : "text-muted-foreground"}`}>
-            {group.title}
-          </h3>
-        </div>
+        <h3
+          className={`min-w-0 flex-1 truncate text-xs font-medium ${
+            enabled ? "" : "text-muted-foreground"
+          }`}
+        >
+          {group.title}
+        </h3>
 
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               variant="ghost"
               size="icon"
-              className="h-6 w-6 opacity-0 transition-opacity hover:opacity-100 group-hover:opacity-70"
+              className="size-6 text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-hover/header:opacity-100 hover:opacity-100"
               onClick={onReset}
-              title="Reset the group"
             >
-              <RotateCcw className="h-3 w-3" />
+              <RotateCcw className="size-4" />
             </Button>
           </TooltipTrigger>
           <TooltipContent>Reset the group</TooltipContent>
@@ -128,7 +137,7 @@ function EffectGroupCard({
       </header>
 
       {open ? (
-        <div className="border-t border-border/60 px-3 pb-2 pt-1">
+        <div className="border-t border-border/60 px-3 pb-3 pt-2">
           {regular.map((param) => (
             <ParamControl
               key={param.key}
@@ -141,15 +150,16 @@ function EffectGroupCard({
 
           {advanced.length > 0 ? (
             <>
-              <Separator className="my-1" />
+              <Separator className="my-2" />
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-6 w-full justify-start px-0 text-[11px] text-muted-foreground"
+                className="h-6 w-full justify-start px-0 text-xs text-muted-foreground"
                 onClick={() => setShowAdvanced((value) => !value)}
+                aria-expanded={showAdvanced}
               >
                 <ChevronDown
-                  className={`mr-1 h-3 w-3 transition-transform ${showAdvanced ? "" : "-rotate-90"}`}
+                  className={`size-4 transition-transform ${showAdvanced ? "" : "-rotate-90"}`}
                 />
                 Advanced
               </Button>

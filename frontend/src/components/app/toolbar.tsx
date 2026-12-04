@@ -39,6 +39,15 @@ function qualityOf(maxSize: number): PreviewQuality {
   return "accurate";
 }
 
+/** A keyboard shortcut, set like a key on the desk. */
+function Keycap({ children }: { children: string }) {
+  return (
+    <span className="ml-2 rounded border border-background/25 px-1 py-0.5 font-mono text-[10px] leading-none text-background/70">
+      {children}
+    </span>
+  );
+}
+
 interface ToolbarProps {
   onOpen: () => void;
   onExport: () => void;
@@ -66,35 +75,52 @@ export function Toolbar({ onOpen, onExport, onSavePreset }: ToolbarProps) {
   const zoomPercent = Math.round((view.fit ? 1 : view.zoom) * 100);
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3">
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card px-3">
       <div className="flex items-center gap-2 pr-1">
-        <Scan className="h-4 w-4 text-chart-cyan" />
-        <span className="neon-text hidden text-xs font-semibold tracking-[0.18em] uppercase sm:inline">
-          Cyberpunk Studio
-        </span>
+        <Scan className="size-4 text-muted-foreground" />
+        <span className="hidden text-sm font-medium sm:inline">Cyberpunk Studio</span>
       </div>
 
       <Separator orientation="vertical" className="h-6" />
 
-      <Button size="sm" variant="ghost" className="h-8" onClick={onOpen} title="Open image (Ctrl+O)">
-        <Upload className="mr-1.5 h-3.5 w-3.5" />
-        Open
-      </Button>
-      <Button size="sm" variant="ghost" className="h-8" onClick={onExport} disabled={!image} title="Export (Ctrl+E)">
-        <ImageIcon className="mr-1.5 h-3.5 w-3.5" />
-        Export
-      </Button>
-      <Button
-        size="sm"
-        variant="ghost"
-        className="h-8"
-        onClick={onSavePreset}
-        disabled={!image}
-        title="Save the current settings as a preset (Ctrl+S)"
-      >
-        <Save className="mr-1.5 h-3.5 w-3.5" />
-        Preset
-      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="sm" variant="ghost" className="h-8" onClick={onOpen}>
+            <Upload className="size-4" />
+            Open image
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          Open image
+          <Keycap>Ctrl O</Keycap>
+        </TooltipContent>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="sm" variant="ghost" className="h-8" onClick={onExport} disabled={!image}>
+            <ImageIcon className="size-4" />
+            Export
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          Export
+          <Keycap>Ctrl E</Keycap>
+        </TooltipContent>
+      </Tooltip>
+
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button size="sm" variant="ghost" className="h-8" onClick={onSavePreset} disabled={!image}>
+            <Save className="size-4" />
+            Save preset
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>
+          Save the current settings as a preset
+          <Keycap>Ctrl S</Keycap>
+        </TooltipContent>
+      </Tooltip>
 
       <Separator orientation="vertical" className="h-6" />
 
@@ -103,15 +129,17 @@ export function Toolbar({ onOpen, onExport, onSavePreset }: ToolbarProps) {
           <Button
             size="icon"
             variant="ghost"
-            className="h-8 w-8"
+            className="size-8"
             onClick={undo}
             disabled={past === 0}
-            title="Undo (Ctrl+Z)"
           >
-            <Undo2 className="h-3.5 w-3.5" />
+            <Undo2 className="size-4" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>Undo</TooltipContent>
+        <TooltipContent>
+          Undo
+          <Keycap>Ctrl Z</Keycap>
+        </TooltipContent>
       </Tooltip>
 
       <Tooltip>
@@ -119,20 +147,22 @@ export function Toolbar({ onOpen, onExport, onSavePreset }: ToolbarProps) {
           <Button
             size="icon"
             variant="ghost"
-            className="h-8 w-8"
+            className="size-8"
             onClick={redo}
             disabled={future === 0}
-            title="Redo (Ctrl+Y)"
           >
-            <Redo2 className="h-3.5 w-3.5" />
+            <Redo2 className="size-4" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>Redo</TooltipContent>
+        <TooltipContent>
+          Redo
+          <Keycap>Ctrl Y</Keycap>
+        </TooltipContent>
       </Tooltip>
 
       <Separator orientation="vertical" className="h-6" />
 
-      <div className="flex items-center gap-0.5 rounded-md border border-border p-0.5">
+      <div className="flex items-center gap-1 rounded-md border border-border p-1">
         {MODES.map((mode) => {
           const Icon = mode.icon;
           const active = view.mode === mode.value;
@@ -141,12 +171,12 @@ export function Toolbar({ onOpen, onExport, onSavePreset }: ToolbarProps) {
               <TooltipTrigger asChild>
                 <Button
                   size="icon"
-                  variant={active ? "secondary" : "ghost"}
-                  className={`h-7 w-7 ${active ? "text-chart-cyan" : ""}`}
+                  variant="ghost"
+                  className={`size-7 ${active ? "bg-accent text-foreground" : "text-muted-foreground"}`}
                   onClick={() => setView({ mode: mode.value })}
-                  title={mode.label}
+                  aria-pressed={active}
                 >
-                  <Icon className="h-3.5 w-3.5" />
+                  <Icon className="size-4" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>{mode.label}</TooltipContent>
@@ -157,60 +187,90 @@ export function Toolbar({ onOpen, onExport, onSavePreset }: ToolbarProps) {
 
       <Separator orientation="vertical" className="h-6" />
 
-      <div className="flex items-center gap-0.5">
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-8 w-8"
-          onClick={() => setView({ fit: false, zoom: Math.max(0.1, (view.fit ? 1 : view.zoom) / 1.2) })}
-          title="Zoom out (Ctrl+-)"
-        >
-          <Minus className="h-3.5 w-3.5" />
-        </Button>
-        <button
-          type="button"
-          className="w-14 text-center text-[11px] tabular-nums text-muted-foreground hover:text-foreground"
-          onClick={() => setView({ fit: true })}
-          title="Fit to the window (Ctrl+0)"
-        >
-          {zoomPercent}%
-        </button>
-        <Button
-          size="icon"
-          variant="ghost"
-          className="h-8 w-8"
-          onClick={() => setView({ fit: false, zoom: Math.min(8, (view.fit ? 1 : view.zoom) * 1.2) })}
-          title="Zoom in (Ctrl++)"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </Button>
+      <div className="flex items-center gap-1">
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               size="icon"
               variant="ghost"
-              className="h-8 w-8"
-              onClick={() => setView({ fit: false, zoom: 1 })}
-              title="Actual size (Ctrl+1)"
+              className="size-8"
+              onClick={() => setView({ fit: false, zoom: Math.max(0.1, (view.fit ? 1 : view.zoom) / 1.2) })}
             >
-              <Maximize className="h-3.5 w-3.5" />
+              <Minus className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Actual size</TooltipContent>
+          <TooltipContent>
+            Zoom out
+            <Keycap>Ctrl −</Keycap>
+          </TooltipContent>
         </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              className="w-14 rounded text-center font-mono text-xs tabular-nums text-muted-foreground hover:text-foreground"
+              onClick={() => setView({ fit: true })}
+            >
+              {zoomPercent}%
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>
+            Fit to the window
+            <Keycap>Ctrl 0</Keycap>
+          </TooltipContent>
+        </Tooltip>
+
         <Tooltip>
           <TooltipTrigger asChild>
             <Button
               size="icon"
               variant="ghost"
-              className={`h-8 w-8 ${view.focus ? "text-chart-cyan" : ""}`}
-              onClick={() => setView({ focus: !view.focus })}
-              title="Focus mode (F11)"
+              className="size-8"
+              onClick={() => setView({ fit: false, zoom: Math.min(8, (view.fit ? 1 : view.zoom) * 1.2) })}
             >
-              <Focus className="h-3.5 w-3.5" />
+              <Plus className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Focus mode</TooltipContent>
+          <TooltipContent>
+            Zoom in
+            <Keycap>Ctrl +</Keycap>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-8"
+              onClick={() => setView({ fit: false, zoom: 1 })}
+            >
+              <Maximize className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            Actual size
+            <Keycap>Ctrl 1</Keycap>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              size="icon"
+              variant="ghost"
+              className={`size-8 ${view.focus ? "bg-accent text-foreground" : "text-muted-foreground"}`}
+              onClick={() => setView({ focus: !view.focus })}
+              aria-pressed={view.focus}
+            >
+              <Focus className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            Focus mode
+            <Keycap>F11</Keycap>
+          </TooltipContent>
         </Tooltip>
       </div>
 

@@ -15,6 +15,27 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import type { ParamSpec, ParamValue } from "@/lib/types";
 
+/** The engine choices are keys; the studio shows them as words. */
+const CHOICE_LABELS: Record<string, string> = {
+  none: "None",
+  floydsteinberg: "Floyd-Steinberg",
+  ordered: "Ordered",
+  smart_most_used: "Smart, most used",
+  most_used: "Most used",
+  auto: "Auto",
+  median: "Median",
+  octree: "Octree",
+  vertical: "Vertical",
+  horizontal: "Horizontal",
+  bright: "Bright",
+  dark: "Dark",
+  all: "All",
+};
+
+function choiceLabel(choice: string): string {
+  return CHOICE_LABELS[choice] ?? choice;
+}
+
 interface ParamControlProps {
   spec: ParamSpec;
   value: ParamValue;
@@ -26,54 +47,36 @@ export function ParamControl({ spec, value, onChange, onReset }: ParamControlPro
   const isModified = value !== spec.default;
 
   return (
-    <div className="group/param space-y-1.5 py-1.5">
+    <div className="py-2">
       <div className="flex items-center justify-between gap-2">
         <Label
           htmlFor={`param-${spec.key}`}
-          className="text-xs font-medium text-muted-foreground"
+          className="truncate text-xs font-normal text-muted-foreground"
           title={spec.description}
         >
           {spec.label}
-          {spec.unit ? <span className="ml-1 text-[10px] opacity-60">{spec.unit}</span> : null}
-        </Label>
-        <div className="flex items-center gap-1">
-          {spec.kind !== "bool" ? (
-            <ValueReadout spec={spec} value={value} />
+          {spec.unit ? (
+            <span className="ml-1 text-muted-foreground/70">{spec.unit}</span>
           ) : null}
+        </Label>
+        {isModified ? (
           <Button
             variant="ghost"
             size="icon"
-            className="h-6 w-6 opacity-0 transition-opacity group-hover/param:opacity-70 hover:opacity-100"
+            className="size-6 shrink-0 text-muted-foreground hover:text-foreground"
             onClick={onReset}
-            disabled={!isModified}
-            title="Reset to the default value"
+            title={`Reset ${spec.label}`}
           >
-            <RotateCcw className="h-3 w-3" />
+            <RotateCcw className="size-4" />
           </Button>
-        </div>
+        ) : null}
       </div>
 
-      <ControlBody spec={spec} value={value} onChange={onChange} />
+      <div className="mt-1.5">
+        <ControlBody spec={spec} value={value} onChange={onChange} />
+      </div>
     </div>
   );
-}
-
-function ValueReadout({ spec, value }: { spec: ParamSpec; value: ParamValue }) {
-  if (value === null || value === undefined) {
-    return <span className="text-[11px] tabular-nums text-muted-foreground">—</span>;
-  }
-  if (typeof value === "number") {
-    const decimals = spec.decimals ?? 0;
-    return (
-      <span className="text-[11px] tabular-nums text-muted-foreground">
-        {value.toFixed(decimals)}
-      </span>
-    );
-  }
-  if (typeof value === "boolean") {
-    return <span className="text-[11px] tabular-nums text-muted-foreground">{value ? "on" : "off"}</span>;
-  }
-  return <span className="max-w-28 truncate text-[11px] tabular-nums text-muted-foreground">{value}</span>;
 }
 
 function ControlBody({
@@ -106,7 +109,7 @@ function ControlBody({
           <SelectContent>
             {spec.choices.map((choice) => (
               <SelectItem key={choice} value={choice} className="text-xs">
-                {choice}
+                {choiceLabel(choice)}
               </SelectItem>
             ))}
           </SelectContent>
@@ -187,7 +190,7 @@ function HexControl({
         value={normalized ?? "#ff00ff"}
         onChange={(event) => onChange(event.target.value)}
         className="h-8 w-9 cursor-pointer rounded border border-border bg-transparent p-0.5"
-        title="Pick a colour"
+        title="Pick a color"
       />
       <Input
         value={draft}

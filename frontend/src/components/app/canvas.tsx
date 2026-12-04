@@ -105,13 +105,11 @@ export function Canvas() {
 
   if (!image) {
     return (
-      <div className="cyber-grid flex h-full items-center justify-center">
-        <div className="text-center">
-          <p className="neon-text text-sm font-semibold tracking-[0.2em] text-chart-cyan uppercase">
-            Cyberpunk Studio
-          </p>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Open an image to start — drag & drop it onto the canvas.
+      <div className="flex h-full items-center justify-center">
+        <div className="max-w-sm text-center">
+          <p className="text-sm font-medium">No image open</p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Open a photo or drop one here to start grading.
           </p>
         </div>
       </div>
@@ -128,7 +126,7 @@ export function Canvas() {
   return (
     <div
       ref={container}
-      className="cyber-grid relative h-full w-full overflow-hidden"
+      className="relative h-full w-full overflow-hidden bg-background"
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -146,9 +144,9 @@ export function Canvas() {
           </div>
         ) : (
           <div className="relative">
-            {view.mode !== "processed" ? (
+            {view.mode !== "processed" && originalUrl ? (
               <img
-                src={originalUrl ?? ""}
+                src={originalUrl}
                 alt="Original"
                 draggable={false}
                 className="block max-w-none select-none"
@@ -172,7 +170,7 @@ export function Canvas() {
 
             {view.mode === "wipe" ? (
               <div
-                className="pointer-events-none absolute inset-y-0 w-px bg-chart-cyan shadow-[0_0_10px_var(--chart-cyan)]"
+                className="pointer-events-none absolute inset-y-0 w-px bg-primary"
                 style={{ left: `${wipePercent}%` }}
               >
                 <div
@@ -180,7 +178,7 @@ export function Canvas() {
                   onPointerDown={onWipePointerDown}
                   onPointerMove={onWipePointerMove}
                   onPointerUp={onPointerUp}
-                  className="pointer-events-auto absolute top-1/2 left-1/2 h-8 w-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-chart-cyan bg-background/80"
+                  className="pointer-events-auto absolute top-1/2 left-1/2 size-8 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize rounded-full border border-primary bg-background"
                 />
               </div>
             ) : null}
@@ -214,13 +212,13 @@ function ImageFrame({
         />
       ) : (
         <div
-          className="flex items-center justify-center bg-muted/40 text-[10px] text-muted-foreground"
+          className="flex items-center justify-center bg-muted/40 text-xs text-muted-foreground"
           style={{ width, height }}
         >
           {label}
         </div>
       )}
-      <figcaption className="pt-1 text-center text-[10px] tracking-wider text-muted-foreground uppercase">
+      <figcaption className="pt-2 text-center text-xs text-muted-foreground">
         {label}
       </figcaption>
     </figure>

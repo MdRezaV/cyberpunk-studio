@@ -190,8 +190,8 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
                   className="flex-1 justify-start font-normal"
                   onClick={chooseTarget}
                 >
-                  <FolderOpen className="mr-2 h-3.5 w-3.5" />
-                  <span className="truncate">{target ?? "Choose a file..."}</span>
+                  <FolderOpen className="mr-2 size-4" />
+                  <span className="truncate">{target ?? "Choose a file"}</span>
                 </Button>
               </div>
             </div>
@@ -202,8 +202,8 @@ export function ExportDialog({ open, onOpenChange }: ExportDialogProps) {
               Cancel
             </Button>
             <Button onClick={startExport} disabled={busy || !image}>
-              <FileDown className="mr-1.5 h-3.5 w-3.5" />
-              {busy ? "Exporting..." : "Export"}
+              <FileDown className="mr-1.5 size-4" />
+              {busy ? "Exporting" : "Export"}
             </Button>
           </DialogFooter>
         </DialogContent>

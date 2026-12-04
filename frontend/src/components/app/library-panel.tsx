@@ -4,7 +4,7 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
-import { Clock, MoreVertical, Pencil, Search, Trash2 } from "lucide-react";
+import { MoreVertical, Pencil, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -67,8 +67,21 @@ function usePresetThumbnail(name: string, builtin: boolean) {
   return url;
 }
 
+/**
+ * The engine keys read like file names; the studio shows them like names.
+ * "clean_sharp" becomes "Clean sharp".
+ */
+function presetLabel(name: string): string {
+  return name
+    .split(/[_-]/)
+    .filter(Boolean)
+    .map((word, index) =>
+      index === 0 ? word.charAt(0).toUpperCase() + word.slice(1) : word,
+    )
+    .join(" ");
+}
+
 interface LibraryPanelProps {
-  onOpenFile: () => void;
   onOpenPath: (path: string) => void;
   onSavePreset: () => void;
   onRenamePreset: (name: string) => void;
@@ -76,7 +89,6 @@ interface LibraryPanelProps {
 }
 
 export function LibraryPanel({
-  onOpenFile,
   onOpenPath,
   onSavePreset,
   onRenamePreset,
@@ -97,28 +109,23 @@ export function LibraryPanel({
   const custom = visible.filter((preset) => !preset.builtin);
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="space-y-2 border-b border-border px-3 py-3">
-        <Button className="w-full" size="sm" onClick={onOpenFile}>
-          Open image
-        </Button>
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="border-b border-border px-3 py-3">
         <div className="relative">
-          <Search className="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute top-1/2 left-2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             placeholder="Search presets"
-            className="h-8 pl-7 text-xs"
+            className="h-8 pl-8 text-xs"
           />
         </div>
       </div>
 
-      <ScrollArea className="flex-1">
-        <div className="space-y-4 px-3 py-3">
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="space-y-6 px-3 py-4">
           <section>
-            <h2 className="mb-2 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              Built-in looks
-            </h2>
+            <h2 className="mb-2 text-xs font-medium text-muted-foreground">Built-in looks</h2>
             <div className="grid grid-cols-2 gap-2">
               {builtins.map((preset) => (
                 <PresetCard
@@ -132,15 +139,13 @@ export function LibraryPanel({
 
           <section>
             <div className="mb-2 flex items-center justify-between">
-              <h2 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-                Custom presets
-              </h2>
-              <Button variant="ghost" size="sm" className="h-6 px-2 text-[11px]" onClick={onSavePreset}>
-                Save current
+              <h2 className="text-xs font-medium text-muted-foreground">Custom presets</h2>
+              <Button variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={onSavePreset}>
+                New preset
               </Button>
             </div>
             {custom.length === 0 ? (
-              <p className="rounded border border-dashed border-border px-3 py-4 text-center text-[11px] text-muted-foreground">
+              <p className="rounded-md border border-dashed border-border px-3 py-4 text-center text-xs text-muted-foreground">
                 No custom presets yet. Adjust the effects and save the result.
               </p>
             ) : (
@@ -157,20 +162,25 @@ export function LibraryPanel({
                     </Button>
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 opacity-60">
-                          <MoreVertical className="h-3.5 w-3.5" />
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100"
+                        >
+                          <MoreVertical className="size-4" />
+                          <span className="sr-only">Preset actions</span>
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem onSelect={() => onRenamePreset(preset.name)}>
-                          <Pencil className="mr-2 h-3.5 w-3.5" />
+                          <Pencil className="mr-2 size-4" />
                           Rename
                         </DropdownMenuItem>
                         <DropdownMenuItem
                           className="text-destructive"
                           onSelect={() => onDeletePreset(preset.name)}
                         >
-                          <Trash2 className="mr-2 h-3.5 w-3.5" />
+                          <Trash2 className="mr-2 size-4" />
                           Delete
                         </DropdownMenuItem>
                       </DropdownMenuContent>
@@ -184,20 +194,17 @@ export function LibraryPanel({
           <Separator />
 
           <section>
-            <h2 className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
-              <Clock className="h-3 w-3" />
-              Recent
-            </h2>
+            <h2 className="mb-2 text-xs font-medium text-muted-foreground">Recent</h2>
             {settings.recent_files.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">Nothing opened yet.</p>
+              <p className="text-xs text-muted-foreground">Nothing opened yet</p>
             ) : (
-              <ul className="space-y-0.5">
+              <ul className="space-y-1">
                 {settings.recent_files.map((path) => (
                   <li key={path}>
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="h-7 w-full justify-start px-2 text-[11px] font-normal text-muted-foreground"
+                      className="h-8 w-full justify-start px-2 text-xs font-normal text-muted-foreground"
                       onClick={() => onOpenPath(path)}
                       title={path}
                     >
@@ -220,17 +227,19 @@ function PresetCard({ name, onApply }: { name: string; onApply: () => void }) {
     <button
       type="button"
       onClick={onApply}
-      className="group overflow-hidden rounded-md border border-border bg-card/60 text-left transition-colors hover:border-primary/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className="group overflow-hidden rounded-md border border-border bg-card text-left transition-colors hover:border-foreground/25 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <div className="aspect-square w-full bg-black">
         {url ? (
           <img src={url} alt="" className="h-full w-full object-cover" />
         ) : (
-          <div className="h-full w-full animate-pulse bg-muted/40" />
+          <div className="h-full w-full bg-muted" />
         )}
       </div>
       <div className="px-2 py-1.5">
-        <p className="truncate text-[11px] font-medium group-hover:text-primary">{name}</p>
+        <p className="truncate text-xs font-medium text-muted-foreground group-hover:text-foreground">
+          {presetLabel(name)}
+        </p>
       </div>
     </button>
   );

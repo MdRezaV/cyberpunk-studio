@@ -139,9 +139,8 @@ export default function App() {
 
       <div className="flex min-h-0 flex-1">
         {view.focus ? null : (
-          <aside className="hidden w-64 shrink-0 border-r border-border md:block">
+          <aside className="hidden w-64 shrink-0 overflow-hidden border-r border-border md:block">
             <LibraryPanel
-              onOpenFile={() => void openFile()}
               onOpenPath={(path) => void openPath(path)}
               onSavePreset={() => setPresetPrompt({ mode: "save" })}
               onRenamePreset={(name) => setPresetPrompt({ mode: "rename", name })}
@@ -162,7 +161,7 @@ export default function App() {
           <Canvas />
           {dragging ? (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center border-2 border-dashed border-primary/70 bg-background/70">
-              <p className="text-sm font-semibold tracking-widest text-primary uppercase">
+              <p className="text-sm font-medium text-primary">
                 Drop the image to open it
               </p>
             </div>
@@ -170,7 +169,7 @@ export default function App() {
         </main>
 
         {view.focus ? null : (
-          <aside className="hidden w-80 shrink-0 border-l border-border lg:block">
+          <aside className="hidden w-80 shrink-0 overflow-hidden border-l border-border lg:block">
             <EffectPanel />
           </aside>
         )}
