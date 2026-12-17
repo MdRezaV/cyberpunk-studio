@@ -239,24 +239,71 @@ fn encode_png(image: &RgbImage) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// A synthetic swatch used to render the preset thumbnails.
+/// A synthetic synthwave horizon swatch used to render the preset thumbnails.
 fn thumbnail_source(size: u32) -> RgbImage {
     let size = size.clamp(32, 256);
     RgbImage::from_fn(size, size, |x, y| {
         let u = x as f32 / size as f32;
         let v = y as f32 / size as f32;
-        let sky = (1.0 - v) * 0.7;
-        let grid = if (x % 16 == 0) || (y % 16 == 0) { 0.15 } else { 0.0 };
-        let sun_dx = u - 0.5;
-        let sun_dy = v - 0.42;
-        let sun = if sun_dx * sun_dx + sun_dy * sun_dy < 0.04 {
-            0.8
+
+        // Horizon sits at v = 0.56
+        if v < 0.56 {
+            let sky_t = v / 0.56;
+            let mut r = 18.0 + sky_t * 145.0;
+            let mut g = 14.0 + sky_t * 36.0;
+            let mut b = 52.0 + (1.0 - sky_t) * 65.0 + sky_t * 60.0;
+
+            // Sun disc + glow
+            let dx = u - 0.5;
+            let dy = (v - 0.36) * 1.1;
+            let dist = (dx * dx + dy * dy).sqrt();
+            if dist < 0.19 {
+                let sun_t = ((v - 0.17) / 0.38).clamp(0.0, 1.0);
+                let stripe = v > 0.36 && ((y / 3) % 3 == 0);
+                if !stripe {
+                    r = 255.0;
+                    g = (230.0 - sun_t * 145.0).max(60.0);
+                    b = (120.0 - sun_t * 70.0).max(40.0);
+                }
+            } else {
+                let halo = ((0.35 - dist) / 0.35).max(0.0).powf(2.0);
+                r += halo * 110.0;
+                g += halo * 45.0;
+                b += halo * 60.0;
+            }
+
+            // Twin mountain silhouettes near horizon
+            let ridge = 0.50
+                - 0.08 * ((u * 6.0).sin().abs())
+                - 0.04 * ((u * 13.0 + 1.2).cos());
+            if v > ridge {
+                r *= 0.22;
+                g *= 0.20;
+                b *= 0.35;
+            }
+
+            image::Rgb([
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
+            ])
         } else {
-            0.0
-        };
-        let r = ((0.1 + sky * 0.3 + sun + grid * 0.6) * 255.0).clamp(0.0, 255.0) as u8;
-        let g = ((0.12 + u * 0.3 + sun * 0.5 + grid) * 255.0).clamp(0.0, 255.0) as u8;
-        let b = ((0.25 + sky * 0.7 + grid * 1.2) * 255.0).clamp(0.0, 255.0) as u8;
-        image::Rgb([r, g, b])
+            // Perspective neon grid floor
+            let depth = (v - 0.56) / 0.44;
+            let px_world = (u - 0.5) / (0.12 + depth * 0.9);
+            let py_world = 1.0 / (0.08 + depth * 0.92);
+            let gx = (px_world * 4.0).fract().abs();
+            let gy = (py_world * 2.2).fract().abs();
+            let line = gx < 0.09 || gx > 0.91 || gy < 0.09 || gy > 0.91;
+
+            let r = if line { 45.0 + depth * 175.0 } else { 14.0 + depth * 16.0 };
+            let g = if line { 210.0 - depth * 90.0 } else { 10.0 + depth * 8.0 };
+            let b = if line { 245.0 } else { 32.0 + depth * 24.0 };
+            image::Rgb([
+                r.clamp(0.0, 255.0) as u8,
+                g.clamp(0.0, 255.0) as u8,
+                b.clamp(0.0, 255.0) as u8,
+            ])
+        }
     })
 }

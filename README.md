@@ -63,9 +63,9 @@ an *Advanced* section.
 
 **Library**
 
-* Eight built-in looks with live-rendered thumbnails: `nord`, `dracula`,
-  `cyberpunk`, `clean_sharp`, `landscape_vivid`, `retro_wave`, `matrix_code`,
-  `glitch_core`.
+* Twelve built-in looks with live-rendered thumbnails: `cyberpunk`, `retro_wave`,
+  `blade_runner`, `dark_mocha`, `nord`, `dracula`, `gameboy_dmg`, `matrix_code`,
+  `glitch_core`, `riso_print`, `landscape_vivid`, `clean_sharp`.
 * Custom presets: save, rename, delete. Stored as one JSON file per preset in
   `~/.config/studio.cyberpunk.app/presets` on Linux.
 * Recent files list.

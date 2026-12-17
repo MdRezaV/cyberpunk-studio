@@ -876,6 +876,29 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
         return;
     };
     for (key, raw) in entries {
+        if let Some(enabled) = raw.as_bool() {
+            if matches!(
+                key.as_str(),
+                "color"
+                    | "posterize"
+                    | "pixelate"
+                    | "quantize"
+                    | "chromatic"
+                    | "glitch"
+                    | "noise"
+                    | "neon"
+                    | "scanlines"
+                    | "vignette"
+                    | "vhs"
+                    | "halftone"
+                    | "bloom"
+                    | "pixelsort"
+                    | "gradient"
+            ) {
+                state.set_enabled(key, enabled);
+                continue;
+            }
+        }
         match key.as_str() {
             "palette" => {
                 if let Some(text) = raw.as_str() {
