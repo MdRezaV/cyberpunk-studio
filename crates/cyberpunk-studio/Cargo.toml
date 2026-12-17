@@ -9,7 +9,7 @@ description = "Cyberpunk Studio - retro-futuristic image effects workstation (GP
 [dependencies]
 cyberpunk-engine = { path = "../cyberpunk-engine" }
 gpui = "0.3"
-gpui_platform = "0.3"
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
 rfd = "0.15"
 dirs = "6"
 smallvec = "1"

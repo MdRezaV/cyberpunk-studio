@@ -19,16 +19,28 @@ fn main() {
     gpui_platform::application().run(move |cx: &mut App| {
         bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                ..Default::default()
-            },
-            |window, cx| {
-                window.set_window_title("Cyberpunk Studio");
-                cx.new(|cx| StudioView::new(window, cx))
-            },
-        )
+        cx.spawn(async move |cx| {
+            let res = cx
+                .open_window(
+                    WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds)),
+                        ..Default::default()
+                    },
+                    |window, cx| {
+                        window.set_window_title("Cyberpunk Studio");
+                        cx.new(|cx| StudioView::new(window, cx))
+                    },
+                )
+                .await;
+            match res {
+                Ok(_handle) => {
+                    let _ = cx.update(|cx| cx.activate(true));
+                }
+                Err(err) => {
+                    eprintln!("Failed to open window: {err:?}");
+                }
+            }
+        })
         .detach();
     });
 }
