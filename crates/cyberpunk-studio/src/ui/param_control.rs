@@ -312,6 +312,7 @@ pub fn render_switch(
         .id(id)
         .w(px(34.0))
         .h(px(18.0))
+        .flex_shrink_0()
         .p(px(2.0))
         .flex()
         .items_center()
@@ -451,6 +452,7 @@ impl Render for SliderControl {
                     .id(SharedString::from(format!("slider-{}", self.spec.key)))
                     .relative()
                     .flex_1()
+                    .min_w_0()
                     .h(px(20.0))
                     .flex()
                     .items_center()
@@ -502,6 +504,18 @@ impl Render for SliderControl {
                                     .h_full()
                                     .w(gpui::relative(ratio))
                                     .bg(theme::primary()),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(px(-4.0))
+                                    .left(gpui::relative(ratio))
+                                    .ml(px(-4.0))
+                                    .w(px(8.0))
+                                    .h(px(14.0))
+                                    .bg(theme::primary())
+                                    .border_2()
+                                    .border_color(theme::shadow()),
                             ),
                     ),
             )
@@ -509,6 +523,7 @@ impl Render for SliderControl {
             .child(
                 div()
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
                     .gap(px(2.0))
                     .child(
@@ -533,7 +548,7 @@ impl Render for SliderControl {
                     )
                     .child(
                         div()
-                            .w(px(44.0))
+                            .w(px(52.0))
                             .h(px(24.0))
                             .bg(theme::input_bg())
                             .border_2()
@@ -543,6 +558,7 @@ impl Render for SliderControl {
                             .justify_center()
                             .text_size(px(11.0))
                             .text_color(theme::secondary())
+                            .whitespace_nowrap()
                             .child(formatted),
                     )
                     .child(

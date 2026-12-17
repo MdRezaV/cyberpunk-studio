@@ -493,6 +493,7 @@ impl Render for ExportDialog {
                                             .justify_center()
                                             .text_size(px(11.0))
                                             .font_weight(gpui::FontWeight::MEDIUM)
+                                            .whitespace_nowrap()
                                             .text_color(if active {
                                                 theme::primary_fg()
                                             } else {
@@ -631,11 +632,13 @@ impl Render for ExportDialog {
                             .child(
                                 div()
                                     .id("export-choose-target")
+                                    .w_full()
                                     .h(px(32.0))
                                     .px(px(10.0))
                                     .bg(theme::input_bg())
                                     .border_2()
                                     .border_color(theme::border())
+                                    .overflow_hidden()
                                     .flex()
                                     .items_center()
                                     .text_size(px(12.0))

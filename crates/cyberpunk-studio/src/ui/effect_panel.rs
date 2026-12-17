@@ -74,11 +74,11 @@ impl Render for EffectPanel {
             .flex_col()
             .size_full()
             .bg(theme::bg())
-            // Header
+            // Header (48px to match library search header)
             .child(
                 div()
                     .flex()
-                    .h(px(46.0))
+                    .h(px(48.0))
                     .flex_shrink_0()
                     .items_center()
                     .justify_between()
@@ -136,9 +136,10 @@ impl Render for EffectPanel {
                     .min_h_0()
                     .overflow_y_scroll()
                     .p(px(12.0))
+                    .pr(px(14.0))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .children(self.cards.iter().enumerate().map(|(idx, card)| {
                         let enabled = enabled_map
                             .get(&card.group.id)

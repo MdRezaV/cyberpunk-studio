@@ -216,6 +216,7 @@ impl Render for TextInput {
             .on_key_down(cx.listener(Self::on_key_down))
             .flex()
             .items_center()
+            .w_full()
             .h(px(30.0))
             .px(px(8.0))
             .bg(theme::input_bg())
@@ -226,6 +227,7 @@ impl Render for TextInput {
                 theme::border()
             })
             .text_size(px(12.0))
+            .whitespace_nowrap()
             .overflow_hidden()
             .cursor_text();
 

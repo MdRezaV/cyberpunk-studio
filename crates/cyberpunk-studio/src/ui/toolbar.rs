@@ -43,16 +43,18 @@ fn toolbar_btn(
     div()
         .id(SharedString::from(id))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
         .h(px(28.0))
-        .px(px(10.0))
+        .px(px(8.0))
         .border_2()
         .border_color(border_color)
         .bg(bg)
         .text_size(px(11.0))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(text_color)
+        .whitespace_nowrap()
         .when(!disabled, |el| el.shadow(theme::pixel_shadow_sm()))
         .when(!disabled, |el| {
             el.cursor_pointer()
@@ -86,11 +88,11 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
 
     div()
         .flex()
-        .h(px(50.0))
+        .h(px(48.0))
         .w_full()
         .flex_shrink_0()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .px(px(12.0))
         .bg(theme::surface())
         .border_b_2()
@@ -99,6 +101,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
         .child(
             div()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
                 .gap(px(8.0))
                 .pr(px(4.0))
@@ -106,15 +109,17 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                     div()
                         .w(px(10.0))
                         .h(px(10.0))
+                        .flex_shrink_0()
                         .bg(theme::primary())
                         .border_1()
                         .border_color(theme::shadow()),
                 )
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(px(12.0))
                         .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::fg())
+                        .whitespace_nowrap()
                         .child("CYBERPUNK STUDIO"),
                 ),
         )
@@ -135,7 +140,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
         ))
         .child(toolbar_btn(
             "tb-save-preset",
-            "Save preset",
+            "Save",
             !has_image,
             false,
             false,
@@ -234,15 +239,17 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                     div()
                         .id("zoom-fit")
                         .flex()
+                        .flex_shrink_0()
                         .items_center()
                         .justify_center()
-                        .w(px(52.0))
+                        .w(px(48.0))
                         .h(px(28.0))
                         .bg(theme::bg())
                         .border_2()
                         .border_color(theme::border())
                         .text_size(px(11.0))
                         .text_color(theme::secondary())
+                        .whitespace_nowrap()
                         .cursor_pointer()
                         .hover(|s| s.bg(theme::accent()).border_color(theme::primary()))
                         .on_click(|_ev, window, cx| {
@@ -324,10 +331,11 @@ fn quality_btn(
     div()
         .id(SharedString::from(id))
         .flex()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
-        .h(px(26.0))
-        .px(px(8.0))
+        .h(px(28.0))
+        .px(px(7.0))
         .border_2()
         .border_color(if active {
             theme::primary()
@@ -345,6 +353,7 @@ fn quality_btn(
         } else {
             theme::muted_fg()
         })
+        .whitespace_nowrap()
         .cursor_pointer()
         .hover(|s| {
             if active {

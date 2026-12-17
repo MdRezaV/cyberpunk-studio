@@ -191,6 +191,15 @@ impl Render for CanvasView {
         let (scale, w, h) = self.current_scale(cx);
         let stage_w = (w as f64 * scale) as f32;
         let stage_h = (h as f64 * scale) as f32;
+        let bounds_now = self.container_bounds.get();
+        let (split_w, split_h) = if fit && w > 0 && h > 0 {
+            let cw = f32::from(bounds_now.size.width) as f64;
+            let ch = f32::from(bounds_now.size.height) as f64;
+            let s = ((cw - 48.0) / 2.0 / w as f64).min((ch - 56.0) / h as f64).max(0.05);
+            ((w as f64 * s) as f32, (h as f64 * s) as f32)
+        } else {
+            (stage_w, stage_h)
+        };
         let processed = preview.or_else(|| original.clone());
 
         let bounds_cell = self.container_bounds.clone();
@@ -234,7 +243,7 @@ impl Render for CanvasView {
                             .left(pan.x)
                             .top(pan.y)
                             .child(if mode == "side_by_side" {
-                                render_side_by_side(original, processed, stage_w, stage_h)
+                                render_side_by_side(original, processed, split_w, split_h)
                                     .into_any_element()
                             } else {
                                 self.render_single_stage(
@@ -346,11 +355,11 @@ impl CanvasView {
 fn render_side_by_side(
     original: Option<Arc<RenderImage>>,
     processed: Option<Arc<RenderImage>>,
-    stage_w: f32,
-    stage_h: f32,
+    frame_w: f32,
+    frame_h: f32,
 ) -> impl IntoElement {
-    let half_w = (stage_w * 0.48).max(32.0);
-    let half_h = (stage_h * 0.48).max(32.0);
+    let half_w = frame_w.max(32.0);
+    let half_h = frame_h.max(32.0);
 
     div()
         .flex()
