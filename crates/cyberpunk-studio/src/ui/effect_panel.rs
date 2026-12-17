@@ -78,12 +78,13 @@ impl Render for EffectPanel {
             .child(
                 div()
                     .flex()
-                    .h(px(44.0))
+                    .h(px(46.0))
                     .flex_shrink_0()
                     .items_center()
                     .justify_between()
-                    .px(px(14.0))
-                    .border_b_1()
+                    .px(px(12.0))
+                    .bg(theme::surface())
+                    .border_b_2()
                     .border_color(theme::border())
                     .child(
                         div()
@@ -92,16 +93,16 @@ impl Render for EffectPanel {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_size(px(12.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::fg())
-                                    .child("Effect stack"),
+                                    .child("EFFECT STACK"),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.0))
-                                    .text_color(theme::muted_fg())
-                                    .child(format!("{active_count} of {total_groups} enabled")),
+                                    .text_color(theme::secondary())
+                                    .child(format!("{active_count}/{total_groups}")),
                             ),
                     )
                     .child(
@@ -109,15 +110,22 @@ impl Render for EffectPanel {
                             .id("reset-all-btn")
                             .px(px(8.0))
                             .py(px(4.0))
-                            .rounded(px(5.0))
-                            .text_size(px(11.0))
+                            .bg(theme::bg())
+                            .border_2()
+                            .border_color(theme::border())
+                            .shadow(theme::pixel_shadow_sm())
+                            .text_size(px(10.0))
                             .text_color(theme::muted_fg())
                             .cursor_pointer()
-                            .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                            .hover(|s| {
+                                s.bg(theme::accent())
+                                    .border_color(theme::primary())
+                                    .text_color(theme::fg())
+                            })
                             .on_click(|_ev, window, cx| {
                                 window.dispatch_action(Box::new(ResetAll), cx);
                             })
-                            .child("Reset all"),
+                            .child("RESET ALL"),
                     ),
             )
             // Scrollable stack
@@ -127,10 +135,10 @@ impl Render for EffectPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p(px(10.0))
+                    .p(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .children(self.cards.iter().enumerate().map(|(idx, card)| {
                         let enabled = enabled_map
                             .get(&card.group.id)
@@ -145,18 +153,18 @@ impl Render for EffectPanel {
                             .flex()
                             .flex_col()
                             .overflow_hidden()
-                            .rounded(px(6.0))
-                            .border_1()
+                            .border_2()
                             .border_color(if enabled {
                                 theme::border()
                             } else {
                                 theme::border_subtle()
                             })
                             .bg(if enabled {
-                                theme::card()
+                                theme::surface()
                             } else {
                                 theme::card_muted()
                             })
+                            .when(enabled, |el| el.shadow(theme::pixel_shadow()))
                             // Card header
                             .child(
                                 div()
@@ -170,7 +178,9 @@ impl Render for EffectPanel {
                                             .id(SharedString::from(format!("group-fold-{idx}")))
                                             .w(px(20.0))
                                             .h(px(20.0))
-                                            .rounded(px(4.0))
+                                            .border_1()
+                                            .border_color(theme::border())
+                                            .bg(theme::bg())
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -178,13 +188,14 @@ impl Render for EffectPanel {
                                             .text_color(theme::muted_fg())
                                             .cursor_pointer()
                                             .hover(|s| {
-                                                s.bg(theme::accent()).text_color(theme::fg())
+                                                s.border_color(theme::primary())
+                                                    .text_color(theme::fg())
                                             })
                                             .on_click(cx.listener(move |this, _ev, _window, cx| {
                                                 this.cards[idx].open = !this.cards[idx].open;
                                                 cx.notify();
                                             }))
-                                            .child(if card.open { "▼" } else { "▶" }),
+                                            .child(if card.open { "v" } else { ">" }),
                                     )
                                     .child(
                                         div()
@@ -211,19 +222,22 @@ impl Render for EffectPanel {
                                             .id(SharedString::from(format!("group-reset-{idx}")))
                                             .px(px(5.0))
                                             .py(px(2.0))
-                                            .rounded(px(4.0))
+                                            .border_1()
+                                            .border_color(theme::border())
                                             .text_size(px(10.0))
-                                            .text_color(theme::muted_fg_dim())
+                                            .text_color(theme::muted_fg())
                                             .cursor_pointer()
                                             .hover(|s| {
-                                                s.bg(theme::accent()).text_color(theme::fg())
+                                                s.bg(theme::accent())
+                                                    .border_color(theme::primary())
+                                                    .text_color(theme::fg())
                                             })
                                             .on_click(move |_ev, _window, cx| {
                                                 model_reset.update(cx, |m, cx| {
                                                     m.reset_group(&group_id_reset, cx);
                                                 });
                                             })
-                                            .child("Reset"),
+                                            .child("RST"),
                                     )
                                     .child(render_switch(
                                         SharedString::from(format!("group-switch-{idx}")),
@@ -244,7 +258,7 @@ impl Render for EffectPanel {
                                         .px(px(12.0))
                                         .pb(px(10.0))
                                         .pt(px(4.0))
-                                        .border_t_1()
+                                        .border_t_2()
                                         .border_color(theme::border_subtle())
                                         .children(
                                             card.regular
@@ -255,7 +269,7 @@ impl Render for EffectPanel {
                                             el.child(
                                                 div()
                                                     .my(px(6.0))
-                                                    .h(px(1.0))
+                                                    .h(px(2.0))
                                                     .w_full()
                                                     .bg(theme::border_subtle()),
                                             )
@@ -269,9 +283,9 @@ impl Render for EffectPanel {
                                                     .gap(px(6.0))
                                                     .py(px(4.0))
                                                     .text_size(px(11.0))
-                                                    .text_color(theme::muted_fg())
+                                                    .text_color(theme::secondary())
                                                     .cursor_pointer()
-                                                    .hover(|s| s.text_color(theme::fg()))
+                                                    .hover(|s| s.text_color(theme::primary()))
                                                     .on_click(cx.listener(
                                                         move |this, _ev, _window, cx| {
                                                             this.cards[idx].show_advanced =
@@ -280,9 +294,9 @@ impl Render for EffectPanel {
                                                         },
                                                     ))
                                                     .child(if card.show_advanced {
-                                                        "▼ Advanced"
+                                                        "v Advanced"
                                                     } else {
-                                                        "▶ Advanced"
+                                                        "> Advanced"
                                                     }),
                                             )
                                             .when(card.show_advanced, |el| {

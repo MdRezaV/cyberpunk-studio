@@ -109,10 +109,10 @@ impl Render for PresetDialog {
                 div()
                     .w(px(360.0))
                     .p(px(20.0))
-                    .rounded(px(8.0))
-                    .bg(theme::card())
-                    .border_1()
+                    .bg(theme::surface())
+                    .border_2()
                     .border_color(theme::border())
+                    .shadow(theme::pixel_shadow())
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
@@ -158,13 +158,20 @@ impl Render for PresetDialog {
                                     .id("preset-cancel")
                                     .h(px(30.0))
                                     .px(px(12.0))
-                                    .rounded(px(6.0))
+                                    .bg(theme::bg())
+                                    .border_2()
+                                    .border_color(theme::border())
+                                    .shadow(theme::pixel_shadow_sm())
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme::muted_fg())
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                                    .hover(|s| {
+                                        s.bg(theme::accent())
+                                            .border_color(theme::primary())
+                                            .text_color(theme::fg())
+                                    })
                                     .on_click(cx.listener(|this, _ev, window, cx| {
                                         (this.on_close)(window, cx);
                                     }))
@@ -175,15 +182,20 @@ impl Render for PresetDialog {
                                     .id("preset-confirm")
                                     .h(px(30.0))
                                     .px(px(14.0))
-                                    .rounded(px(6.0))
+                                    .border_2()
+                                    .border_color(if valid {
+                                        theme::primary()
+                                    } else {
+                                        theme::border_subtle()
+                                    })
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .bg(if valid {
                                         theme::primary()
                                     } else {
-                                        theme::accent()
+                                        theme::card_muted()
                                     })
                                     .text_color(if valid {
                                         theme::primary_fg()
@@ -191,11 +203,15 @@ impl Render for PresetDialog {
                                         theme::muted_fg_dim()
                                     })
                                     .when(valid, |el| {
-                                        el.cursor_pointer().on_click(cx.listener(
-                                            |this, _ev, window, cx| {
+                                        el.shadow(theme::pixel_shadow_sm())
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(theme::primary_hover())
+                                                    .border_color(theme::primary_hover())
+                                            })
+                                            .on_click(cx.listener(|this, _ev, window, cx| {
                                                 this.confirm(window, cx);
-                                            },
-                                        ))
+                                            }))
                                     })
                                     .child(confirm_label),
                             ),
@@ -408,10 +424,10 @@ impl Render for ExportDialog {
                 div()
                     .w(px(420.0))
                     .p(px(20.0))
-                    .rounded(px(8.0))
-                    .bg(theme::card())
-                    .border_1()
+                    .bg(theme::surface())
+                    .border_2()
                     .border_color(theme::border())
+                    .shadow(theme::pixel_shadow())
                     .flex()
                     .flex_col()
                     .gap(px(16.0))
@@ -461,24 +477,24 @@ impl Render for ExportDialog {
                                             .id(SharedString::from(format!("fmt-{i}")))
                                             .flex_1()
                                             .h(px(30.0))
-                                            .rounded(px(6.0))
-                                            .border_1()
+                                            .border_2()
                                             .border_color(if active {
                                                 theme::primary()
                                             } else {
                                                 theme::border()
                                             })
                                             .bg(if active {
-                                                theme::accent()
+                                                theme::primary()
                                             } else {
                                                 theme::input_bg()
                                             })
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(12.0))
+                                            .text_size(px(11.0))
+                                            .font_weight(gpui::FontWeight::MEDIUM)
                                             .text_color(if active {
-                                                theme::fg()
+                                                theme::primary_fg()
                                             } else {
                                                 theme::muted_fg()
                                             })
@@ -555,14 +571,14 @@ impl Render for ExportDialog {
                                         .child(
                                             div()
                                                 .w_full()
-                                                .h(px(4.0))
-                                                .rounded(px(2.0))
-                                                .bg(theme::accent())
+                                                .h(px(8.0))
+                                                .bg(theme::input_bg())
+                                                .border_1()
+                                                .border_color(theme::border())
                                                 .child(
                                                     div()
                                                         .h_full()
                                                         .w(gpui::relative(q_ratio))
-                                                        .rounded(px(2.0))
                                                         .bg(theme::primary()),
                                                 ),
                                         ),
@@ -577,8 +593,8 @@ impl Render for ExportDialog {
                             .justify_between()
                             .px(px(12.0))
                             .py(px(8.0))
-                            .rounded(px(6.0))
-                            .border_1()
+                            .bg(theme::input_bg())
+                            .border_2()
                             .border_color(theme::border())
                             .child(
                                 div()
@@ -617,9 +633,8 @@ impl Render for ExportDialog {
                                     .id("export-choose-target")
                                     .h(px(32.0))
                                     .px(px(10.0))
-                                    .rounded(px(6.0))
                                     .bg(theme::input_bg())
-                                    .border_1()
+                                    .border_2()
                                     .border_color(theme::border())
                                     .flex()
                                     .items_center()
@@ -648,9 +663,8 @@ impl Render for ExportDialog {
                         el.child(
                             div()
                                 .p(px(10.0))
-                                .rounded(px(6.0))
                                 .bg(theme::card_muted())
-                                .border_1()
+                                .border_2()
                                 .border_color(theme::destructive())
                                 .flex()
                                 .flex_col()
@@ -674,7 +688,8 @@ impl Render for ExportDialog {
                                                 .id("overwrite-cancel")
                                                 .px(px(10.0))
                                                 .py(px(4.0))
-                                                .rounded(px(4.0))
+                                                .border_1()
+                                                .border_color(theme::border())
                                                 .text_size(px(11.0))
                                                 .text_color(theme::muted_fg())
                                                 .cursor_pointer()
@@ -689,10 +704,12 @@ impl Render for ExportDialog {
                                                 .id("overwrite-ok")
                                                 .px(px(10.0))
                                                 .py(px(4.0))
-                                                .rounded(px(4.0))
                                                 .bg(theme::destructive())
+                                                .border_2()
+                                                .border_color(theme::destructive())
                                                 .text_size(px(11.0))
-                                                .text_color(theme::fg())
+                                                .font_weight(gpui::FontWeight::BOLD)
+                                                .text_color(theme::primary_fg())
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(
                                                     move |this, _, window, cx| {
@@ -720,13 +737,20 @@ impl Render for ExportDialog {
                                     .id("export-cancel")
                                     .h(px(30.0))
                                     .px(px(12.0))
-                                    .rounded(px(6.0))
+                                    .bg(theme::bg())
+                                    .border_2()
+                                    .border_color(theme::border())
+                                    .shadow(theme::pixel_shadow_sm())
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme::muted_fg())
                                     .cursor_pointer()
-                                    .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                                    .hover(|s| {
+                                        s.bg(theme::accent())
+                                            .border_color(theme::primary())
+                                            .text_color(theme::fg())
+                                    })
                                     .on_click(cx.listener(|this, _ev, window, cx| {
                                         (this.on_close)(window, cx);
                                     }))
@@ -737,15 +761,20 @@ impl Render for ExportDialog {
                                     .id("export-go")
                                     .h(px(30.0))
                                     .px(px(14.0))
-                                    .rounded(px(6.0))
+                                    .border_2()
+                                    .border_color(if !self.busy && has_image {
+                                        theme::primary()
+                                    } else {
+                                        theme::border_subtle()
+                                    })
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
                                     .bg(if !self.busy && has_image {
                                         theme::primary()
                                     } else {
-                                        theme::accent()
+                                        theme::card_muted()
                                     })
                                     .text_color(if !self.busy && has_image {
                                         theme::primary_fg()
@@ -753,11 +782,15 @@ impl Render for ExportDialog {
                                         theme::muted_fg_dim()
                                     })
                                     .when(!self.busy && has_image, |el| {
-                                        el.cursor_pointer().on_click(cx.listener(
-                                            |this, _ev, window, cx| {
+                                        el.shadow(theme::pixel_shadow_sm())
+                                            .cursor_pointer()
+                                            .hover(|s| {
+                                                s.bg(theme::primary_hover())
+                                                    .border_color(theme::primary_hover())
+                                            })
+                                            .on_click(cx.listener(|this, _ev, window, cx| {
                                                 this.start_export(window, cx);
-                                            },
-                                        ))
+                                            }))
                                     })
                                     .child(if self.busy { "Exporting..." } else { "Export" }),
                             ),

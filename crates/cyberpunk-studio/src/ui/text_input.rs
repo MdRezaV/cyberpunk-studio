@@ -203,9 +203,10 @@ impl Render for TextInput {
         let before = self.value[..self.cursor].to_string();
         let after = self.value[self.cursor..].to_string();
 
-        let mut container = div()
+        let container = div()
             .id("text-input")
             .track_focus(&self.focus_handle)
+            .font_family(theme::FONT_FAMILY)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _event, window, cx| {
@@ -217,9 +218,8 @@ impl Render for TextInput {
             .items_center()
             .h(px(30.0))
             .px(px(8.0))
-            .rounded(px(6.0))
             .bg(theme::input_bg())
-            .border_1()
+            .border_2()
             .border_color(if focused {
                 theme::primary()
             } else {
@@ -229,18 +229,14 @@ impl Render for TextInput {
             .overflow_hidden()
             .cursor_text();
 
-        if self.monospace {
-            container = container.font_family("monospace");
-        }
-
         if is_empty && !focused {
             container.text_color(theme::muted_fg_dim()).child(self.placeholder.clone())
         } else if is_empty && focused {
             container
-                .child(div().w(px(1.5)).h(px(14.0)).bg(theme::primary()))
+                .child(div().w(px(2.0)).h(px(14.0)).bg(theme::primary()))
                 .child(
                     div()
-                        .ml(px(1.0))
+                        .ml(px(2.0))
                         .text_color(theme::muted_fg_dim())
                         .child(self.placeholder.clone()),
                 )
@@ -249,7 +245,7 @@ impl Render for TextInput {
                 .text_color(theme::fg())
                 .child(before)
                 .when(focused, |el| {
-                    el.child(div().w(px(1.5)).h(px(14.0)).bg(theme::primary()))
+                    el.child(div().w(px(2.0)).h(px(14.0)).bg(theme::primary()))
                 })
                 .child(after)
         }

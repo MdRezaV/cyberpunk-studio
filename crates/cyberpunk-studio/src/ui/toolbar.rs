@@ -13,40 +13,63 @@ fn toolbar_btn(
     label: &'static str,
     disabled: bool,
     active: bool,
+    primary_style: bool,
     on_click: impl Fn(&mut Window, &mut App) + 'static,
 ) -> impl IntoElement {
+    let bg = if disabled {
+        theme::card_muted()
+    } else if active || primary_style {
+        theme::primary()
+    } else {
+        theme::bg()
+    };
+
+    let text_color = if disabled {
+        theme::muted_fg_dim()
+    } else if active || primary_style {
+        theme::primary_fg()
+    } else {
+        theme::fg()
+    };
+
+    let border_color = if disabled {
+        theme::border_subtle()
+    } else if active || primary_style {
+        theme::primary()
+    } else {
+        theme::border()
+    };
+
     div()
         .id(SharedString::from(id))
         .flex()
         .items_center()
         .justify_center()
         .h(px(28.0))
-        .px(px(9.0))
-        .rounded(px(5.0))
-        .text_size(px(12.0))
+        .px(px(10.0))
+        .border_2()
+        .border_color(border_color)
+        .bg(bg)
+        .text_size(px(11.0))
         .font_weight(gpui::FontWeight::MEDIUM)
-        .bg(if active {
-            theme::accent()
-        } else {
-            gpui::rgba(0x00000000)
-        })
-        .text_color(if disabled {
-            theme::muted_fg_dim()
-        } else if active {
-            theme::fg()
-        } else {
-            theme::muted_fg()
-        })
+        .text_color(text_color)
+        .when(!disabled, |el| el.shadow(theme::pixel_shadow_sm()))
         .when(!disabled, |el| {
             el.cursor_pointer()
-                .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                .hover(|s| {
+                    if active || primary_style {
+                        s.bg(theme::primary_hover()).border_color(theme::primary_hover())
+                    } else {
+                        s.bg(theme::accent()).border_color(theme::primary())
+                    }
+                })
                 .on_click(move |_ev, window, cx| on_click(window, cx))
         })
         .child(label)
 }
 
 fn separator() -> impl IntoElement {
-    div().w(px(1.0)).h(px(20.0)).bg(theme::border())
+    div().w(px(2.0)).h(px(22.0)).bg(theme::border())
 }
 
 pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement {
@@ -63,14 +86,14 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
 
     div()
         .flex()
-        .h(px(46.0))
+        .h(px(50.0))
         .w_full()
         .flex_shrink_0()
         .items_center()
-        .gap(px(6.0))
+        .gap(px(8.0))
         .px(px(12.0))
-        .bg(theme::card())
-        .border_b_1()
+        .bg(theme::surface())
+        .border_b_2()
         .border_color(theme::border())
         // Brand
         .child(
@@ -81,22 +104,23 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                 .pr(px(4.0))
                 .child(
                     div()
-                        .w(px(8.0))
-                        .h(px(8.0))
-                        .rounded(px(2.0))
-                        .bg(theme::primary()),
+                        .w(px(10.0))
+                        .h(px(10.0))
+                        .bg(theme::primary())
+                        .border_1()
+                        .border_color(theme::shadow()),
                 )
                 .child(
                     div()
                         .text_size(px(13.0))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .font_weight(gpui::FontWeight::BOLD)
                         .text_color(theme::fg())
-                        .child("Cyberpunk Studio"),
+                        .child("CYBERPUNK STUDIO"),
                 ),
         )
         .child(separator())
         // File actions
-        .child(toolbar_btn("tb-open", "Open", false, false, |window, cx| {
+        .child(toolbar_btn("tb-open", "Open", false, false, true, |window, cx| {
             window.dispatch_action(Box::new(OpenImage), cx);
         }))
         .child(toolbar_btn(
@@ -104,6 +128,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             "Export",
             !has_image,
             false,
+            true,
             |window, cx| {
                 window.dispatch_action(Box::new(ExportImage), cx);
             },
@@ -112,6 +137,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             "tb-save-preset",
             "Save preset",
             !has_image,
+            false,
             false,
             |window, cx| {
                 window.dispatch_action(Box::new(SavePreset), cx);
@@ -124,6 +150,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             "Undo",
             !can_undo,
             false,
+            false,
             |window, cx| {
                 window.dispatch_action(Box::new(Undo), cx);
             },
@@ -132,6 +159,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             "tb-redo",
             "Redo",
             !can_redo,
+            false,
             false,
             |window, cx| {
                 window.dispatch_action(Box::new(Redo), cx);
@@ -143,16 +171,13 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.0))
-                .p(px(2.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(theme::border())
+                .gap(px(4.0))
                 .child(toolbar_btn(
                     "mode-wipe",
                     "Wipe",
                     false,
                     mode == "wipe",
+                    false,
                     |window, cx| {
                         window.dispatch_action(Box::new(ViewWipe), cx);
                     },
@@ -162,6 +187,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                     "Split",
                     false,
                     mode == "side_by_side",
+                    false,
                     |window, cx| {
                         window.dispatch_action(Box::new(ViewSplit), cx);
                     },
@@ -171,6 +197,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                     "Processed",
                     false,
                     mode == "processed",
+                    false,
                     |window, cx| {
                         window.dispatch_action(Box::new(ViewProcessed), cx);
                     },
@@ -180,6 +207,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                     "Original",
                     false,
                     mode == "original",
+                    false,
                     |window, cx| {
                         window.dispatch_action(Box::new(ViewOriginal), cx);
                     },
@@ -191,10 +219,11 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.0))
+                .gap(px(4.0))
                 .child(toolbar_btn(
                     "zoom-out",
                     "-",
+                    false,
                     false,
                     false,
                     |window, cx| {
@@ -207,13 +236,15 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                         .flex()
                         .items_center()
                         .justify_center()
-                        .w(px(48.0))
+                        .w(px(52.0))
                         .h(px(28.0))
-                        .rounded(px(5.0))
-                        .text_size(px(12.0))
-                        .text_color(theme::muted_fg())
+                        .bg(theme::bg())
+                        .border_2()
+                        .border_color(theme::border())
+                        .text_size(px(11.0))
+                        .text_color(theme::secondary())
                         .cursor_pointer()
-                        .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                        .hover(|s| s.bg(theme::accent()).border_color(theme::primary()))
                         .on_click(|_ev, window, cx| {
                             window.dispatch_action(Box::new(ZoomFit), cx);
                         })
@@ -224,6 +255,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                     "+",
                     false,
                     false,
+                    false,
                     |window, cx| {
                         window.dispatch_action(Box::new(ZoomIn), cx);
                     },
@@ -231,6 +263,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                 .child(toolbar_btn(
                     "zoom-100",
                     "1:1",
+                    false,
                     false,
                     false,
                     |window, cx| {
@@ -244,11 +277,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             div()
                 .flex()
                 .items_center()
-                .gap(px(2.0))
-                .p(px(2.0))
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(theme::border())
+                .gap(px(4.0))
                 .child(quality_btn(
                     "q-fast",
                     "Fast",
@@ -278,6 +307,7 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             "Focus",
             false,
             focus,
+            false,
             |window, cx| {
                 window.dispatch_action(Box::new(ToggleFocus), cx);
             },
@@ -296,22 +326,33 @@ fn quality_btn(
         .flex()
         .items_center()
         .justify_center()
-        .h(px(24.0))
+        .h(px(26.0))
         .px(px(8.0))
-        .rounded(px(4.0))
-        .text_size(px(11.0))
-        .bg(if active {
-            theme::accent()
+        .border_2()
+        .border_color(if active {
+            theme::primary()
         } else {
-            gpui::rgba(0x00000000)
+            theme::border()
         })
+        .bg(if active {
+            theme::primary()
+        } else {
+            theme::bg()
+        })
+        .text_size(px(10.0))
         .text_color(if active {
-            theme::fg()
+            theme::primary_fg()
         } else {
             theme::muted_fg()
         })
         .cursor_pointer()
-        .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+        .hover(|s| {
+            if active {
+                s.bg(theme::primary_hover())
+            } else {
+                s.bg(theme::accent()).text_color(theme::fg())
+            }
+        })
         .on_click(move |_ev, _window, cx| {
             model.update(cx, |m, cx| m.set_preview_max_size(size, cx));
         })

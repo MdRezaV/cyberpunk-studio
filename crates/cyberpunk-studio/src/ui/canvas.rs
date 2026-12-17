@@ -164,13 +164,19 @@ impl Render for CanvasView {
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(8.0))
+                        .px(px(28.0))
+                        .py(px(22.0))
+                        .bg(theme::surface())
+                        .border_2()
+                        .border_color(theme::border())
+                        .shadow(theme::pixel_shadow())
                         .child(
                             div()
                                 .text_size(px(14.0))
-                                .font_weight(gpui::FontWeight::MEDIUM)
+                                .font_weight(gpui::FontWeight::BOLD)
                                 .text_color(theme::fg())
-                                .child("No image open"),
+                                .child("NO IMAGE OPEN"),
                         )
                         .child(
                             div()
@@ -327,10 +333,10 @@ impl CanvasView {
                                 .absolute()
                                 .w(px(12.0))
                                 .h(px(28.0))
-                                .rounded(px(6.0))
-                                .bg(theme::card())
-                                .border_1()
-                                .border_color(theme::primary()),
+                                .bg(theme::primary())
+                                .border_2()
+                                .border_color(theme::shadow())
+                                .shadow(theme::pixel_shadow_sm()),
                         ),
                 )
             })
@@ -370,15 +376,16 @@ fn frame_box(
             div()
                 .w(px(w))
                 .h(px(h))
-                .bg(theme::card_muted())
-                .border_1()
+                .bg(theme::surface())
+                .border_2()
                 .border_color(theme::border())
+                .shadow(theme::pixel_shadow())
                 .when_some(image, |el, im| el.child(img(im).w(px(w)).h(px(h)))),
         )
         .child(
             div()
                 .text_size(px(11.0))
-                .text_color(theme::muted_fg())
+                .text_color(theme::secondary())
                 .child(label),
         )
 }

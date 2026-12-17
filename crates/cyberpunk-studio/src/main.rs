@@ -17,6 +17,7 @@ fn main() {
         .unwrap_or(840.0);
 
     gpui_platform::application().run(move |cx: &mut App| {
+        cyberpunk_studio::theme::register_fonts(cx);
         bind_keys(cx);
         let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
         cx.spawn(async move |cx| {

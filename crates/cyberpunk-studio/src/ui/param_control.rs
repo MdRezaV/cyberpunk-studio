@@ -211,9 +211,8 @@ impl ParamRow {
                                 .w(px(28.0))
                                 .h(px(28.0))
                                 .flex_shrink_0()
-                                .rounded(px(5.0))
                                 .bg(hex_color)
-                                .border_1()
+                                .border_2()
                                 .border_color(theme::border()),
                         )
                         .child(div().flex_1().min_w_0().child(input.clone()))
@@ -235,9 +234,8 @@ impl ParamRow {
                                     div()
                                         .w(px(14.0))
                                         .h(px(14.0))
-                                        .rounded(px(3.0))
                                         .bg(rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
-                                        .border_1()
+                                        .border_2()
                                         .border_color(theme::border())
                                 }),
                             ))
@@ -286,17 +284,18 @@ impl ParamRow {
                                 .id(SharedString::from(format!("reset-{}", self.spec.key)))
                                 .px(px(5.0))
                                 .py(px(1.0))
-                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(theme::border())
                                 .text_size(px(10.0))
                                 .text_color(theme::muted_fg())
                                 .cursor_pointer()
-                                .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                                .hover(|s| s.bg(theme::accent()).border_color(theme::primary()).text_color(theme::fg()))
                                 .on_click(move |_ev, _window, cx| {
                                     model_reset.update(cx, |m, cx| {
                                         m.set_value(&key_reset, default_reset.clone(), cx);
                                     });
                                 })
-                                .child("Reset"),
+                                .child("RST"),
                         )
                     }),
             )
@@ -313,7 +312,6 @@ pub fn render_switch(
         .id(id)
         .w(px(34.0))
         .h(px(18.0))
-        .rounded(px(9.0))
         .p(px(2.0))
         .flex()
         .items_center()
@@ -321,9 +319,9 @@ pub fn render_switch(
         .bg(if checked {
             theme::primary()
         } else {
-            theme::accent()
+            theme::bg()
         })
-        .border_1()
+        .border_2()
         .border_color(if checked {
             theme::primary()
         } else {
@@ -333,9 +331,8 @@ pub fn render_switch(
         .on_click(move |_ev, window, cx| on_toggle(window, cx))
         .child(
             div()
-                .w(px(12.0))
-                .h(px(12.0))
-                .rounded(px(6.0))
+                .w(px(10.0))
+                .h(px(10.0))
                 .ml(if checked { px(16.0) } else { px(0.0) })
                 .bg(if checked {
                     theme::primary_fg()
@@ -496,14 +493,14 @@ impl Render for SliderControl {
                         div()
                             .relative()
                             .w_full()
-                            .h(px(4.0))
-                            .rounded(px(2.0))
-                            .bg(theme::accent())
+                            .h(px(8.0))
+                            .bg(theme::input_bg())
+                            .border_1()
+                            .border_color(theme::border())
                             .child(
                                 div()
                                     .h_full()
                                     .w(gpui::relative(ratio))
-                                    .rounded(px(2.0))
                                     .bg(theme::primary()),
                             ),
                     ),
@@ -517,16 +514,18 @@ impl Render for SliderControl {
                     .child(
                         div()
                             .id(SharedString::from(format!("dec-{}", self.spec.key)))
-                            .w(px(18.0))
+                            .w(px(20.0))
                             .h(px(24.0))
-                            .rounded(px(4.0))
+                            .bg(theme::bg())
+                            .border_1()
+                            .border_color(theme::border())
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(11.0))
                             .text_color(theme::muted_fg())
                             .cursor_pointer()
-                            .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                            .hover(|s| s.bg(theme::accent()).border_color(theme::primary()).text_color(theme::fg()))
                             .on_click(cx.listener(|this, _ev, _window, cx| {
                                 this.nudge(-1.0, cx);
                             }))
@@ -536,30 +535,31 @@ impl Render for SliderControl {
                         div()
                             .w(px(44.0))
                             .h(px(24.0))
-                            .rounded(px(4.0))
                             .bg(theme::input_bg())
+                            .border_2()
+                            .border_color(theme::border())
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.0))
+                            .text_color(theme::secondary())
+                            .child(formatted),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("inc-{}", self.spec.key)))
+                            .w(px(20.0))
+                            .h(px(24.0))
+                            .bg(theme::bg())
                             .border_1()
                             .border_color(theme::border())
                             .flex()
                             .items_center()
                             .justify_center()
                             .text_size(px(11.0))
-                            .text_color(theme::fg())
-                            .child(formatted),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("inc-{}", self.spec.key)))
-                            .w(px(18.0))
-                            .h(px(24.0))
-                            .rounded(px(4.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(11.0))
                             .text_color(theme::muted_fg())
                             .cursor_pointer()
-                            .hover(|s| s.bg(theme::accent()).text_color(theme::fg()))
+                            .hover(|s| s.bg(theme::accent()).border_color(theme::primary()).text_color(theme::fg()))
                             .on_click(cx.listener(|this, _ev, _window, cx| {
                                 this.nudge(1.0, cx);
                             }))
@@ -606,9 +606,8 @@ impl Render for EnumControl {
                     .id(SharedString::from(format!("enum-trigger-{}", self.spec.key)))
                     .h(px(28.0))
                     .px(px(8.0))
-                    .rounded(px(5.0))
                     .bg(theme::input_bg())
-                    .border_1()
+                    .border_2()
                     .border_color(if self.open {
                         theme::primary()
                     } else {
@@ -617,7 +616,7 @@ impl Render for EnumControl {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(12.0))
+                    .text_size(px(11.0))
                     .text_color(theme::fg())
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _ev, _window, cx| {
@@ -628,8 +627,8 @@ impl Render for EnumControl {
                     .child(
                         div()
                             .text_size(px(10.0))
-                            .text_color(theme::muted_fg())
-                            .child(if self.open { "▲" } else { "▼" }),
+                            .text_color(theme::secondary())
+                            .child(if self.open { "^" } else { "v" }),
                     ),
             )
             .when(self.open, |el| {
@@ -638,10 +637,10 @@ impl Render for EnumControl {
                         .flex()
                         .flex_col()
                         .p(px(3.0))
-                        .rounded(px(5.0))
                         .bg(theme::popover())
-                        .border_1()
+                        .border_2()
                         .border_color(theme::border())
+                        .shadow(theme::pixel_shadow())
                         .children(self.spec.choices.iter().enumerate().map(|(i, choice)| {
                             let choice_val = choice.clone();
                             let active = choice == &current;
@@ -653,20 +652,25 @@ impl Render for EnumControl {
                                 )))
                                 .px(px(8.0))
                                 .py(px(5.0))
-                                .rounded(px(4.0))
-                                .text_size(px(12.0))
+                                .text_size(px(11.0))
                                 .bg(if active {
-                                    theme::accent()
+                                    theme::primary()
                                 } else {
                                     gpui::rgba(0x00000000)
                                 })
                                 .text_color(if active {
-                                    theme::primary()
+                                    theme::primary_fg()
                                 } else {
                                     theme::fg()
                                 })
                                 .cursor_pointer()
-                                .hover(|s| s.bg(theme::accent()))
+                                .hover(|s| {
+                                    if active {
+                                        s.bg(theme::primary_hover())
+                                    } else {
+                                        s.bg(theme::accent())
+                                    }
+                                })
                                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                                     this.model.update(cx, |m, cx| {
                                         m.set_value(&key, Value::Text(choice_val.clone()), cx);

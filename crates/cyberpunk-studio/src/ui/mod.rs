@@ -170,6 +170,7 @@ impl Render for StudioView {
             .id("studio-root")
             .key_context("Studio")
             .track_focus(&self.focus_handle)
+            .font_family(theme::FONT_FAMILY)
             .relative()
             .flex()
             .flex_col()
@@ -265,10 +266,10 @@ impl Render for StudioView {
                     .when(!focus_mode, |el| {
                         el.child(
                             div()
-                                .w(px(260.0))
+                                .w(px(264.0))
                                 .h_full()
                                 .flex_shrink_0()
-                                .border_r_1()
+                                .border_r_2()
                                 .border_color(theme::border())
                                 .child(self.library.clone()),
                         )
@@ -283,10 +284,10 @@ impl Render for StudioView {
                     .when(!focus_mode, |el| {
                         el.child(
                             div()
-                                .w(px(320.0))
+                                .w(px(324.0))
                                 .h_full()
                                 .flex_shrink_0()
-                                .border_l_1()
+                                .border_l_2()
                                 .border_color(theme::border())
                                 .child(self.effects.clone()),
                         )
