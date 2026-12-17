@@ -1,0 +1,489 @@
+//! Central application state, undo/redo history, debounced preview rendering,
+//! and session persistence.
+
+use crate::backend::{
+    default_config_dir, open_image_in, render_preset_thumbnail_gpu, render_preview_gpu,
+    rgb_to_render_image, AppState, ImageInfo,
+};
+use crate::storage::{PresetInfo, SessionDocument, Settings, Storage, ViewState};
+use cyberpunk_engine::params::{StudioState, Value};
+use cyberpunk_engine::Schema;
+use gpui::{App, AppContext, Context, Entity, RenderImage, Task};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const COALESCE_MS: u64 = 600;
+const PREVIEW_DEBOUNCE_MS: u64 = 120;
+const SESSION_DEBOUNCE_MS: u64 = 250;
+const MAX_HISTORY: usize = 50;
+
+pub struct StudioModel {
+    pub backend: Arc<AppState>,
+    pub schema: Schema,
+    pub state: StudioState,
+    pub past: Vec<StudioState>,
+    pub future: Vec<StudioState>,
+    last_edit: Option<(String, Instant)>,
+
+    pub image: Option<ImageInfo>,
+    pub original_image: Option<Arc<RenderImage>>,
+    pub preview_image: Option<Arc<RenderImage>>,
+    pub preview_width: u32,
+    pub preview_height: u32,
+    pub preview_duration_ms: u64,
+    pub rendering: bool,
+
+    pub view: ViewState,
+    pub settings: Settings,
+    pub presets: Vec<PresetInfo>,
+    pub preset_thumbnails: HashMap<String, Arc<RenderImage>>,
+    pub status: String,
+
+    preview_generation: u64,
+    preview_task: Option<Task<()>>,
+    session_task: Option<Task<()>>,
+}
+
+impl StudioModel {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let root = default_config_dir();
+        let storage = Storage::new(root);
+        let _ = storage.ensure_dirs();
+        let _ = storage.migrate_legacy_presets();
+
+        let settings = storage.load_settings();
+        let presets = storage.list_presets(None);
+        let doc = storage.load_session();
+        let schema = cyberpunk_engine::schema();
+
+        let json = serde_json::json!({
+            "schema": doc.schema,
+            "values": doc.values,
+            "enabled": doc.enabled,
+        });
+        let state = StudioState::from_json(&json);
+        let mut view = doc.view;
+        if view.mode.is_empty() {
+            view.mode = "wipe".into();
+        }
+        let restored_image_path = doc.image;
+
+        let backend = Arc::new(AppState::new(storage));
+
+        let mut model = Self {
+            backend,
+            schema,
+            state,
+            past: Vec::new(),
+            future: Vec::new(),
+            last_edit: None,
+
+            image: None,
+            original_image: None,
+            preview_image: None,
+            preview_width: 0,
+            preview_height: 0,
+            preview_duration_ms: 0,
+            rendering: false,
+
+            view,
+            settings,
+            presets,
+            preset_thumbnails: HashMap::new(),
+            status: "Ready".into(),
+
+            preview_generation: 0,
+            preview_task: None,
+            session_task: None,
+        };
+
+        model.load_builtin_thumbnails(cx);
+
+        if let Some(path) = restored_image_path {
+            let p = PathBuf::from(&path);
+            if p.exists() {
+                model.open_path(p, true, cx);
+            }
+        }
+
+        model
+    }
+
+    fn load_builtin_thumbnails(&mut self, cx: &mut Context<Self>) {
+        let names: Vec<String> = self
+            .presets
+            .iter()
+            .filter(|p| p.builtin)
+            .map(|p| p.name.clone())
+            .collect();
+
+        for name in names {
+            cx.spawn(async move |this, cx| {
+                let name_clone = name.clone();
+                let rendered = cx
+                    .background_executor()
+                    .spawn(async move { render_preset_thumbnail_gpu(&name_clone, 128) })
+                    .await;
+                if let Ok(img) = rendered {
+                    let _ = this.update(cx, |model, cx| {
+                        model.preset_thumbnails.insert(name, img);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+
+    pub fn open_path(&mut self, path: PathBuf, quiet: bool, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        cx.spawn(async move |this, cx| {
+            let path_clone = path.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let info = open_image_in(&backend, &path_clone)?;
+                    let orig = backend
+                        .session
+                        .get()
+                        .map(|loaded| rgb_to_render_image(&loaded.image));
+                    let settings = backend.storage.load_settings();
+                    Ok::<_, String>((info, orig, settings))
+                })
+                .await;
+
+            let _ = this.update(cx, |model, cx| match result {
+                Ok((info, orig, settings)) => {
+                    model.status = format!("Opened {}", info.name);
+                    model.image = Some(info);
+                    model.original_image = orig;
+                    model.preview_image = None;
+                    model.settings = settings;
+                    model.schedule_preview(cx);
+                    model.schedule_session_save(cx);
+                    cx.notify();
+                }
+                Err(err) => {
+                    if quiet {
+                        model.status = "The last picture could not be opened".into();
+                    } else {
+                        model.status = format!("Could not open the image: {err}");
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn push_history(&mut self, edit_key: Option<&str>) {
+        let now = Instant::now();
+        if let Some(key) = edit_key {
+            if let Some((last_key, last_time)) = &self.last_edit {
+                if last_key == key && now.duration_since(*last_time).as_millis() < COALESCE_MS as u128 {
+                    self.last_edit = Some((key.to_string(), now));
+                    return;
+                }
+            }
+            self.last_edit = Some((key.to_string(), now));
+        } else {
+            self.last_edit = None;
+        }
+
+        self.past.push(self.state.clone());
+        if self.past.len() > MAX_HISTORY {
+            self.past.remove(0);
+        }
+        self.future.clear();
+    }
+
+    pub fn set_value(&mut self, key: &str, value: Value, cx: &mut Context<Self>) {
+        if self.state.values.get(key) == Some(&value) {
+            return;
+        }
+        self.push_history(Some(key));
+        self.state.values.insert(key.to_string(), value);
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn set_group_enabled(&mut self, group_id: &str, enabled: bool, cx: &mut Context<Self>) {
+        if self.state.enabled.get(group_id).copied() == Some(enabled) {
+            return;
+        }
+        self.push_history(None);
+        self.state.enabled.insert(group_id.to_string(), enabled);
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn reset_group(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let Some(group) = self.schema.groups.iter().find(|g| g.id == group_id).cloned() else {
+            return;
+        };
+        self.push_history(None);
+        self.state
+            .enabled
+            .insert(group.id.clone(), group.default_enabled);
+        for param in &group.params {
+            self.state
+                .values
+                .insert(param.key.clone(), param.default.clone());
+        }
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn reset_all(&mut self, cx: &mut Context<Self>) {
+        self.push_history(None);
+        self.state = StudioState::default_state();
+        self.status = "All effects reset".into();
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn undo(&mut self, cx: &mut Context<Self>) {
+        let Some(prev) = self.past.pop() else {
+            return;
+        };
+        self.last_edit = None;
+        self.future.push(self.state.clone());
+        self.state = prev;
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn redo(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = self.future.pop() else {
+            return;
+        };
+        self.last_edit = None;
+        self.past.push(self.state.clone());
+        self.state = next;
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn apply_preset(&mut self, name: &str, cx: &mut Context<Self>) {
+        match self.backend.storage.preset_state(name) {
+            Ok(next_state) => {
+                self.push_history(None);
+                self.state = next_state;
+                self.status = format!("Applied preset: {name}");
+                self.schedule_preview(cx);
+                self.schedule_session_save(cx);
+                cx.notify();
+            }
+            Err(err) => {
+                self.status = format!("Could not load preset: {err}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn save_preset(&mut self, name: &str, cx: &mut Context<Self>) {
+        match self.backend.storage.save_preset(name, &self.state) {
+            Ok(()) => {
+                self.refresh_presets();
+                self.status = format!("Preset saved: {name}");
+            }
+            Err(err) => {
+                self.status = format!("Could not save preset: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn rename_preset(&mut self, old_name: &str, new_name: &str, cx: &mut Context<Self>) {
+        match self.backend.storage.rename_preset(old_name, new_name) {
+            Ok(()) => {
+                self.refresh_presets();
+                self.status = format!("Preset renamed to {new_name}");
+            }
+            Err(err) => {
+                self.status = format!("Could not rename preset: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn delete_preset(&mut self, name: &str, cx: &mut Context<Self>) {
+        match self.backend.storage.delete_preset(name) {
+            Ok(()) => {
+                self.refresh_presets();
+                self.status = format!("Preset deleted: {name}");
+            }
+            Err(err) => {
+                self.status = format!("Could not delete preset: {err}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn refresh_presets(&mut self) {
+        self.presets = self.backend.storage.list_presets(None);
+    }
+
+    pub fn set_view_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        if self.view.mode == mode {
+            return;
+        }
+        self.view.mode = mode.to_string();
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn set_zoom(&mut self, fit: bool, zoom: f64, cx: &mut Context<Self>) {
+        self.view.fit = fit;
+        self.view.zoom = zoom.clamp(0.1, 8.0);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn set_wipe(&mut self, wipe: f64, cx: &mut Context<Self>) {
+        self.view.wipe = wipe.clamp(0.0, 1.0);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_focus(&mut self, cx: &mut Context<Self>) {
+        self.view.focus = !self.view.focus;
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn set_preview_max_size(&mut self, max_size: u32, cx: &mut Context<Self>) {
+        self.settings.preview_max_size = max_size;
+        let _ = self.backend.storage.save_settings(&self.settings);
+        self.schedule_preview(cx);
+        cx.notify();
+    }
+
+    pub fn update_export_settings(
+        &mut self,
+        quality: u8,
+        preserve_exif: bool,
+        last_export_dir: Option<String>,
+    ) {
+        self.settings.export_quality = quality;
+        self.settings.preserve_exif = preserve_exif;
+        if last_export_dir.is_some() {
+            self.settings.last_export_dir = last_export_dir;
+        }
+        let _ = self.backend.storage.save_settings(&self.settings);
+    }
+
+    pub fn schedule_preview(&mut self, cx: &mut Context<Self>) {
+        if self.image.is_none() {
+            return;
+        }
+        self.preview_generation = self.preview_generation.wrapping_add(1);
+        let gen = self.preview_generation;
+        let state_snapshot = self.state.clone();
+        let max_edge = self.settings.preview_max_size;
+        let backend = self.backend.clone();
+
+        self.preview_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(PREVIEW_DEBOUNCE_MS))
+                .await;
+
+            let still_current = this
+                .update(cx, |model, cx| {
+                    if model.preview_generation != gen {
+                        return false;
+                    }
+                    model.rendering = true;
+                    cx.notify();
+                    true
+                })
+                .unwrap_or(false);
+
+            if !still_current {
+                return;
+            }
+
+            let rendered = cx
+                .background_executor()
+                .spawn(async move { render_preview_gpu(&backend, &state_snapshot, max_edge) })
+                .await;
+
+            let _ = this.update(cx, |model, cx| {
+                if model.preview_generation != gen {
+                    return;
+                }
+                model.rendering = false;
+                match rendered {
+                    Ok(payload) => {
+                        model.preview_image = Some(payload.image);
+                        model.preview_width = payload.width;
+                        model.preview_height = payload.height;
+                        model.preview_duration_ms = payload.duration_ms;
+                    }
+                    Err(err) => {
+                        model.status = format!("Render failed: {err}");
+                    }
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    pub fn schedule_session_save(&mut self, cx: &mut Context<Self>) {
+        let json = self.state.to_json();
+        let doc = SessionDocument {
+            schema: cyberpunk_engine::SCHEMA_VERSION.into(),
+            image: self.image.as_ref().map(|i| i.path.clone()),
+            values: json["values"].as_object().cloned().unwrap_or_default(),
+            enabled: json["enabled"].as_object().cloned().unwrap_or_default(),
+            view: self.view.clone(),
+        };
+        let backend = self.backend.clone();
+
+        self.session_task = Some(cx.spawn(async move |_this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(SESSION_DEBOUNCE_MS))
+                .await;
+            cx.background_executor()
+                .spawn(async move {
+                    let _ = backend.storage.save_session(&doc);
+                })
+                .await;
+        }));
+    }
+}
+
+pub fn create_studio_model(cx: &mut App) -> Entity<StudioModel> {
+    cx.new(StudioModel::new)
+}
+
+pub fn save_window_size(backend: &Arc<AppState>, width: u32, height: u32) {
+    let width = width.clamp(960, 3840);
+    let height = height.clamp(600, 2160);
+    let mut last = backend.window.lock().unwrap_or_else(|e| e.into_inner());
+    if last.map(|s| s.width == width && s.height == height) == Some(true) {
+        return;
+    }
+    let _ = backend
+        .storage
+        .save_window(&crate::storage::WindowState { width, height });
+    *last = Some(crate::storage::WindowState { width, height });
+}
+
+pub fn is_supported_image_path(path: &Path) -> bool {
+    let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
+    )
+}

@@ -1,0 +1,21 @@
+[package]
+name = "cyberpunk-studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Cyberpunk Studio - retro-futuristic image effects workstation (GPUI)"
+
+[dependencies]
+cyberpunk-engine = { path = "../cyberpunk-engine" }
+gpui = "0.3"
+gpui_platform = "0.3"
+rfd = "0.15"
+dirs = "6"
+smallvec = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+image = { workspace = true }
+image-webp = "0.2"
+kamadak-exif = { workspace = true }
+thiserror = { workspace = true }

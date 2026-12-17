@@ -1,9 +1,4 @@
 /target
 **/target
-**/node_modules
-**/dist
-**/.vite
 .DS_Store
 *.log
-*.tsbuildinfo
-/src-tauri/gen
