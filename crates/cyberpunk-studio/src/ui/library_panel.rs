@@ -102,6 +102,7 @@ impl Render for LibraryPanel {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_shrink_0()
                             .gap(px(8.0))
                             .child(
                                 div()
@@ -117,6 +118,7 @@ impl Render for LibraryPanel {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_shrink_0()
                             .gap(px(8.0))
                             .child(
                                 div()
@@ -168,12 +170,13 @@ impl Render for LibraryPanel {
                                 self.render_custom_list(&custom, cx).into_any_element()
                             }),
                     )
-                    .child(div().h(px(2.0)).w_full().bg(theme::border()))
+                    .child(div().h(px(2.0)).w_full().flex_shrink_0().bg(theme::border()))
                     // Recent files
                     .child(
                         div()
                             .flex()
                             .flex_col()
+                            .flex_shrink_0()
                             .gap(px(6.0))
                             .child(
                                 div()

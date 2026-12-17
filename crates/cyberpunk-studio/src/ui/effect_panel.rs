@@ -153,6 +153,7 @@ impl Render for EffectPanel {
                         div()
                             .flex()
                             .flex_col()
+                            .flex_shrink_0()
                             .overflow_hidden()
                             .border_2()
                             .border_color(if enabled {
