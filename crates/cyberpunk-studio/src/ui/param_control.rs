@@ -26,6 +26,9 @@ fn choice_label(choice: &str) -> &str {
         "bright" => "Bright",
         "dark" => "Dark",
         "all" => "All",
+        "voronoi" => "Voronoi Cells",
+        "blocks" => "Adaptive Blocks",
+        "diamond" => "Diamond Voronoi",
         other => other,
     }
 }

@@ -216,6 +216,15 @@ impl StudioModel {
         }
         self.push_history(None);
         self.state.enabled.insert(group_id.to_string(), enabled);
+        if enabled {
+            if group_id == "irregular_pixels" {
+                self.state.enabled.insert("pixelate".to_string(), false);
+            } else if group_id == "pixelate" {
+                self.state
+                    .enabled
+                    .insert("irregular_pixels".to_string(), false);
+            }
+        }
         self.schedule_preview(cx);
         self.schedule_session_save(cx);
         cx.notify();

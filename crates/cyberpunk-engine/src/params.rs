@@ -322,6 +322,83 @@ pub fn param_groups() -> Vec<EffectGroup> {
                 .target("apply_pixelation_effect(img, pixel_size)")],
         ),
         group(
+            "irregular_pixels",
+            "Irregular Pixels",
+            "Non-grid mosaic with adaptive pixel sizes - smaller pixels on fine details, larger pixels on broad areas.",
+            "irregular_pixels",
+            "violet",
+            false,
+            vec![
+                ParamSpec::new("irregular_mode", "Mode", ParamKind::Enum, "irregular_pixels")
+                    .choices(&["voronoi", "blocks", "diamond"])
+                    .default("voronoi")
+                    .neutral("voronoi")
+                    .desc(
+                        "Cell shape: voronoi for organic gridless polygons, blocks for off-grid \
+                         adaptive rectangles, or diamond for angled Manhattan cells.",
+                    )
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_min_size", "Min Size", ParamKind::Int, "irregular_pixels")
+                    .range(2.0, 64.0, 1.0)
+                    .unit("px")
+                    .default(4)
+                    .neutral(4)
+                    .desc("Smallest pixel size used in detailed regions.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_max_size", "Max Size", ParamKind::Int, "irregular_pixels")
+                    .range(4.0, 256.0, 1.0)
+                    .unit("px")
+                    .default(48)
+                    .neutral(48)
+                    .desc("Largest pixel size used across broad, uniform regions.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_detail", "Detail Sensitivity", ParamKind::Float, "irregular_pixels")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.65)
+                    .neutral(0.65)
+                    .desc(
+                        "How strongly fine details trigger smaller pixels while larger objects \
+                         stay coarse.",
+                    )
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_jitter", "Irregularity", ParamKind::Float, "irregular_pixels")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.75)
+                    .neutral(0.75)
+                    .desc("How strongly pixels break out of regular rows and columns.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_randomness", "Size Variation", ParamKind::Float, "irregular_pixels")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.25)
+                    .neutral(0.25)
+                    .advanced()
+                    .desc("Extra random size mixing across smooth regions.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_outline", "Cell Borders", ParamKind::Float, "irregular_pixels")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Darkens the seams between irregular pixel cells.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_seed", "Layout Seed", ParamKind::Int, "irregular_pixels")
+                    .range(1.0, 100.0, 1.0)
+                    .default(1)
+                    .neutral(1)
+                    .advanced()
+                    .desc("Seed controlling the random irregular cell layout.")
+                    .target("irregular_pixels(img, config, seed)"),
+            ],
+        ),
+        group(
             "quantize",
             "Color Quantization",
             "Reduces the image to a limited palette with optional dithering.",
@@ -882,6 +959,7 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                 "color"
                     | "posterize"
                     | "pixelate"
+                    | "irregular_pixels"
                     | "quantize"
                     | "chromatic"
                     | "glitch"
@@ -968,7 +1046,13 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                 state.set(other, coerced.clone());
                 if matches!(
                     spec.group.as_str(),
-                    "posterize" | "neon" | "halftone" | "gradient" | "bloom" | "pixelsort"
+                    "posterize"
+                        | "irregular_pixels"
+                        | "neon"
+                        | "halftone"
+                        | "gradient"
+                        | "bloom"
+                        | "pixelsort"
                 ) {
                     state.set_enabled(&spec.group, !coerced.is_none());
                 }

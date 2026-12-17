@@ -1,6 +1,10 @@
 //! Behavioural tests for the Cyberpunk engine.
 
-use cyberpunk_engine::effects::{color, geometry, glow, noise, pixel_sort};
+use cyberpunk_engine::effects::{
+    color, geometry, glow,
+    irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
+    noise, pixel_sort,
+};
 use cyberpunk_engine::params::{self, StudioState, Value};
 use cyberpunk_engine::pipeline::{process, EngineParams};
 use cyberpunk_engine::presets::{builtin_names, builtin_preset};
@@ -407,4 +411,149 @@ fn process_uses_the_given_parameters() {
     params.quantize_enabled = false;
     let result = process(&image, &params, 1);
     assert_eq!(result, image);
+}
+
+#[test]
+fn irregular_pixels_supports_all_modes_deterministically() {
+    let image = sample();
+    for mode in [
+        IrregularMode::Voronoi,
+        IrregularMode::Blocks,
+        IrregularMode::Diamond,
+    ] {
+        let cfg = IrregularPixelsConfig {
+            mode,
+            min_size: 2,
+            max_size: 12,
+            detail: 0.7,
+            jitter: 0.8,
+            randomness: 0.2,
+            outline: 0.0,
+            seed: 3,
+        };
+        let first = irregular_pixels::irregular_pixels(&image, &cfg, 99);
+        let second = irregular_pixels::irregular_pixels(&image, &cfg, 99);
+        assert_eq!(first, second, "{mode:?} must be deterministic");
+        assert_eq!(first.dimensions(), image.dimensions());
+        assert_ne!(first, image, "{mode:?} should pixelate the gradient");
+    }
+}
+
+#[test]
+fn irregular_pixels_preserves_flat_images_and_adapts_to_detail() {
+    let flat = RgbImage::from_pixel(64, 64, image::Rgb([40, 80, 120]));
+    for mode in [
+        IrregularMode::Voronoi,
+        IrregularMode::Blocks,
+        IrregularMode::Diamond,
+    ] {
+        let cfg = IrregularPixelsConfig {
+            mode,
+            ..IrregularPixelsConfig::default()
+        };
+        assert_eq!(irregular_pixels::irregular_pixels(&flat, &cfg, 1), flat);
+    }
+
+    // Left half is smooth; right half has fine high-contrast stripes.
+    let mixed = RgbImage::from_fn(96, 64, |x, y| {
+        if x < 48 {
+            image::Rgb([40, 60, 100])
+        } else if ((x / 4) + (y / 4)) % 2 == 0 {
+            image::Rgb([240, 240, 240])
+        } else {
+            image::Rgb([20, 20, 20])
+        }
+    });
+
+    let adaptive = IrregularPixelsConfig {
+        mode: IrregularMode::Voronoi,
+        min_size: 4,
+        max_size: 32,
+        detail: 0.9,
+        jitter: 0.7,
+        randomness: 0.0,
+        outline: 0.0,
+        seed: 1,
+    };
+    let coarse = IrregularPixelsConfig {
+        detail: 0.0,
+        ..adaptive.clone()
+    };
+
+    let out_adaptive = irregular_pixels::irregular_pixels(&mixed, &adaptive, 7);
+    let out_coarse = irregular_pixels::irregular_pixels(&mixed, &coarse, 7);
+
+    // The smooth left half stays untouched in both; the detailed right half preserves far more contrast when adaptive.
+    assert_eq!(pixel_at(&out_adaptive, 8, 8), [40, 60, 100]);
+    let right_spread = |img: &RgbImage| -> u32 {
+        let mut min_l = 255u8;
+        let mut max_l = 0u8;
+        for y in 8..56 {
+            for x in 56..88 {
+                let v = pixel_at(img, x, y)[0];
+                min_l = min_l.min(v);
+                max_l = max_l.max(v);
+            }
+        }
+        (max_l - min_l) as u32
+    };
+    assert!(
+        right_spread(&out_adaptive) > right_spread(&out_coarse),
+        "adaptive detail should keep fine contrast sharper than coarse mode"
+    );
+}
+
+#[test]
+fn irregular_pixels_outline_and_seed_affect_output() {
+    let image = sample();
+    let base = IrregularPixelsConfig {
+        mode: IrregularMode::Blocks,
+        min_size: 2,
+        max_size: 12,
+        detail: 0.7,
+        jitter: 0.8,
+        randomness: 0.3,
+        outline: 0.0,
+        seed: 1,
+    };
+    let other_seed = IrregularPixelsConfig { seed: 2, ..base.clone() };
+    let with_outline = IrregularPixelsConfig { outline: 0.6, ..base.clone() };
+
+    let img_base = irregular_pixels::irregular_pixels(&image, &base, 11);
+    let img_seed = irregular_pixels::irregular_pixels(&image, &other_seed, 11);
+    let img_outline = irregular_pixels::irregular_pixels(&image, &with_outline, 11);
+
+    assert_ne!(img_base, img_seed);
+    assert_ne!(img_base, img_outline);
+}
+
+#[test]
+fn irregular_pixels_schema_and_pipeline_integration() {
+    let mut state = StudioState::default_state();
+    assert!(!state.is_enabled("irregular_pixels"));
+    assert!(EngineParams::from_state(&state).irregular_pixels.is_none());
+
+    state.set_enabled("pixelate", false);
+    state.set_enabled("irregular_pixels", true);
+    state.set("irregular_mode", Value::Text("diamond".into()));
+    state.set("irregular_min_size", Value::Int(3));
+    state.set("irregular_max_size", Value::Int(16));
+
+    let params = EngineParams::from_state(&state);
+    let cfg = params.irregular_pixels.expect("irregular_pixels must be active");
+    assert_eq!(cfg.mode, IrregularMode::Diamond);
+    assert_eq!(cfg.min_size, 3);
+    assert_eq!(cfg.max_size, 16);
+
+    let preset = serde_json::json!({
+        "irregular_mode": "blocks",
+        "irregular_min_size": 4,
+        "irregular_max_size": 24,
+        "irregular_detail": 0.8
+    });
+    let from_preset = params::state_from_preset(&preset);
+    assert!(from_preset.is_enabled("irregular_pixels"));
+
+    let out = cyberpunk_engine::process_state(&sample(), &state);
+    assert_eq!(out.dimensions(), (32, 24));
 }

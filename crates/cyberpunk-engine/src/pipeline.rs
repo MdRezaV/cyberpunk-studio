@@ -1,6 +1,10 @@
 //! The processing pipeline: the fixed order in which the effects run.
 
-use crate::effects::{color, geometry, glow, halftone, noise, pixel_sort, Rgb};
+use crate::effects::{
+    color, geometry, glow, halftone,
+    irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
+    noise, pixel_sort, Rgb,
+};
 use crate::params::{parse_palette, parse_hex, StudioState, Value};
 use crate::quantize::{quantize_image, Dither, QuantMethod};
 
@@ -10,6 +14,7 @@ pub struct EngineParams {
     pub saturation: f32,
     pub posterize: Option<u8>,
     pub pixel_size: u32,
+    pub irregular_pixels: Option<IrregularPixelsConfig>,
     /// Whether the quantization stage runs at all.
     pub quantize_enabled: bool,
     pub colors: usize,
@@ -111,6 +116,23 @@ impl EngineParams {
             None
         };
 
+        let irregular_pixels = if enabled("irregular_pixels") {
+            Some(IrregularPixelsConfig {
+                mode: IrregularMode::parse(
+                    &value_text(state, "irregular_mode").unwrap_or_default(),
+                ),
+                min_size: value_i64(state, "irregular_min_size", 4).clamp(2, 256) as u32,
+                max_size: value_i64(state, "irregular_max_size", 48).clamp(4, 512) as u32,
+                detail: value_f64(state, "irregular_detail", 0.65).clamp(0.0, 1.0) as f32,
+                jitter: value_f64(state, "irregular_jitter", 0.75).clamp(0.0, 1.0) as f32,
+                randomness: value_f64(state, "irregular_randomness", 0.25).clamp(0.0, 1.0) as f32,
+                outline: value_f64(state, "irregular_outline", 0.0).clamp(0.0, 1.0) as f32,
+                seed: value_i64(state, "irregular_seed", 1).clamp(1, 1000) as u32,
+            })
+        } else {
+            None
+        };
+
         EngineParams {
             saturation: value_f64(state, "saturation", 1.0).clamp(0.0, 5.0) as f32,
             posterize: if enabled("posterize") {
@@ -122,6 +144,7 @@ impl EngineParams {
                 None
             },
             pixel_size: value_i64(state, "pixel_size", 10).clamp(1, 256) as u32,
+            irregular_pixels,
             quantize_enabled: enabled("quantize"),
             colors: value_i64(state, "colors", 25).clamp(2, 256) as usize,
             dither: Dither::parse(&value_text(state, "dither").unwrap_or_default()),
@@ -171,6 +194,9 @@ pub fn process(image: &image::RgbImage, params: &EngineParams, seed: u64) -> ima
     }
     if params.pixel_size > 1 {
         img = geometry::pixelate(&img, params.pixel_size);
+    }
+    if let Some(config) = &params.irregular_pixels {
+        img = irregular_pixels::irregular_pixels(&img, config, seed ^ 0xA1B2_C3D4);
     }
 
     if params.quantize_enabled {
