@@ -453,6 +453,17 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .neutral(1.0)
                     .desc("How densely characters pack across the canvas.")
                     .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_whitespace", "Empty Space", ParamKind::Float, "typewriter")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.35)
+                    .neutral(0.35)
+                    .desc(
+                        "Automatically leaves blank paper pixels in highlights and quiet areas \
+                         where text is unnecessary.",
+                    )
+                    .target("typewriter(img, config, seed)"),
                 ParamSpec::new("typewriter_color_mode", "Color Mode", ParamKind::Enum, "typewriter")
                     .choices(&["classic", "photo_paper", "photo_dark", "inverted"])
                     .default("classic")

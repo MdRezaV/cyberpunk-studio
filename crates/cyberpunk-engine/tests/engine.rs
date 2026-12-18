@@ -742,3 +742,37 @@ fn typewriter_default_charset_includes_full_keyboard_and_smart_mode() {
     assert!(box_avg(&out_v, 26, 8, 38, 56) + 20.0 < box_avg(&out_v, 4, 4, 20, 20));
     assert!(box_avg(&out_h, 8, 26, 56, 38) + 20.0 < box_avg(&out_h, 4, 4, 20, 20));
 }
+
+#[test]
+fn typewriter_leaves_empty_pixels_in_light_areas() {
+    // Light gray region (~205) should automatically stay empty paper at default whitespace,
+    // while dark detail still gets typed.
+    let light_scene = RgbImage::from_fn(80, 80, |x, y| {
+        if (32..48).contains(&x) && (32..48).contains(&y) {
+            image::Rgb([20, 20, 20])
+        } else {
+            image::Rgb([210, 210, 210])
+        }
+    });
+    let cfg = TypewriterConfig {
+        whitespace: 0.40,
+        ink_wear: 0.0,
+        ..TypewriterConfig::default()
+    };
+    let out = typewriter::typewriter(&light_scene, &cfg, 5);
+    // Corner pixels in the light background must remain untouched paper color.
+    assert_eq!(
+        pixel_at(&out, 4, 4),
+        cyberpunk_engine::effects::typewriter::DEFAULT_PAPER_COLOR
+    );
+    // Dark center block must have ink stamped.
+    let mut inked = 0usize;
+    for y in 32..48 {
+        for x in 32..48 {
+            if pixel_at(&out, x, y) != cyberpunk_engine::effects::typewriter::DEFAULT_PAPER_COLOR {
+                inked += 1;
+            }
+        }
+    }
+    assert!(inked > 30, "dark detail region must still be stamped");
+}

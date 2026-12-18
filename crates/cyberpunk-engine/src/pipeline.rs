@@ -163,6 +163,7 @@ impl EngineParams {
                 chars,
                 size: value_i64(state, "typewriter_size", 16).clamp(6, 128) as u32,
                 density: value_f64(state, "typewriter_density", 1.0).clamp(0.1, 2.5) as f32,
+                whitespace: value_f64(state, "typewriter_whitespace", 0.35).clamp(0.0, 1.0) as f32,
                 color_mode: TypewriterColorMode::parse(
                     &value_text(state, "typewriter_color_mode").unwrap_or_default(),
                 ),

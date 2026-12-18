@@ -169,6 +169,7 @@ pub struct TypewriterConfig {
     pub chars: String,
     pub size: u32,
     pub density: f32,
+    pub whitespace: f32,
     pub color_mode: TypewriterColorMode,
     pub overstrike: f32,
     pub jitter: f32,
@@ -188,6 +189,7 @@ impl Default for TypewriterConfig {
             chars: DEFAULT_TYPEWRITER_CHARS.to_string(),
             size: 16,
             density: 1.0,
+            whitespace: 0.35,
             color_mode: TypewriterColorMode::Classic,
             overstrike: 0.55,
             jitter: 0.75,
@@ -384,7 +386,11 @@ impl GlyphBank {
         rng: &mut ChaCha8Rng,
     ) -> (usize, [f32; 16]) {
         let orient_weight = 0.35 + anisotropy * 1.15;
-        let noise_span = 0.006 * jitter;
+        // On smooth isotropic patches, widen tie jitter so visually similar characters
+        // mix organically instead of repeating a single letter (like 'O'); on crisp
+        // edges keep jitter tiny so directional strokes lock onto contours.
+        let flat_mix = (1.0 - (anisotropy * 3.0).clamp(0.0, 1.0)).powf(1.5) * 0.045 + 0.003;
+        let noise_span = flat_mix * jitter;
         let has_non_empty = self.signatures.iter().any(|s| s.coverage >= 0.005);
 
         let mut best_idx = 0usize;
@@ -672,10 +678,30 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
 
     let font_size = (config.size.clamp(6, 128)) as f32;
     let density = config.density.clamp(0.1, 2.5);
+    let whitespace = config.whitespace.clamp(0.0, 1.0);
     let overstrike = config.overstrike.clamp(0.0, 1.0);
     let jitter = config.jitter.clamp(0.0, 1.0);
     let tilt = config.tilt.clamp(0.0, 45.0);
     let ink_wear = config.ink_wear.clamp(0.0, 1.0);
+
+    // Cutoff & smooth sparsity curve so light/flat regions automatically leave clean empty pixels.
+    let empty_cutoff = 0.05 + whitespace * 0.48;
+    let keep_site = |need: f32, edge: f32, rng: &mut ChaCha8Rng| -> bool {
+        let imp = (need * 0.85 + edge * 0.65).clamp(0.0, 1.0);
+        if imp < empty_cutoff {
+            return false;
+        }
+        // In smooth low-edge regions, gently thin out characters near the cutoff
+        // so empty paper pixels blend naturally with typed text.
+        if edge < 0.16 && whitespace > 0.01 {
+            let span = (0.18 + whitespace * 0.30).max(0.05);
+            let prob = ((imp - empty_cutoff) / span).clamp(0.0, 1.0);
+            if rng.gen::<f32>() > prob.powf(0.85) {
+                return false;
+            }
+        }
+        true
+    };
 
     let raw_chars: Vec<char> = if config.chars.is_empty() {
         DEFAULT_TYPEWRITER_CHARS.chars().collect()
@@ -851,15 +877,16 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
 
             let glyph_idx = match config.text_mode {
                 TypewriterTextMode::Smart => {
+                    let allow_empty = hit > 0 || (anisotropy < 0.15 && need < empty_cutoff + 0.14);
                     let (sig_idx, matched_spatial) = bank.best_smart_match(
                         &rem,
                         orient,
                         anisotropy,
                         jitter,
-                        hit > 0,
+                        allow_empty,
                         rng,
                     );
-                    if hit > 0 && bank.signatures[sig_idx].coverage < 0.005 {
+                    if bank.signatures[sig_idx].coverage < 0.005 {
                         break;
                     }
                     for i in 0..16 {
@@ -925,10 +952,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                         continue;
                     }
                     let (need, edge, rgb) = sample_at(px, py);
-                    if need < 0.08 {
-                        continue;
-                    }
-                    if need < 0.22 && rng.gen::<f32>() > (need / 0.22) {
+                    if !keep_site(need, edge, &mut rng) {
                         continue;
                     }
                     let max_hits = if overstrike > 0.01 {
@@ -970,7 +994,9 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                         let (need, edge, rgb) =
                             sample_at(x + bank.advance * 0.5, py + font_size * 0.5);
 
-                        if need >= 0.09 && (pass == 0 || need > 0.38 || edge > 0.25) {
+                        if keep_site(need, edge, &mut rng)
+                            && (pass == 0 || need > empty_cutoff + 0.22 || edge > 0.25)
+                        {
                             let strikes = if overstrike > 0.05 && need > 0.45 {
                                 (1 + ((need - 0.40) * overstrike * 3.0).round() as usize).min(3)
                             } else {
@@ -1005,7 +1031,8 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                     }
                     let (need, edge, rgb) = sample_at(px, py);
                     let priority = (edge * 1.45 + need * 0.55).clamp(0.0, 1.0);
-                    if priority < 0.18 || rng.gen::<f32>() > priority.powf(0.8) {
+                    let contour_cutoff = (0.14 + whitespace * 0.36).clamp(0.10, 0.70);
+                    if priority < contour_cutoff || rng.gen::<f32>() > priority.powf(0.85) {
                         continue;
                     }
                     let hits = 1 + ((priority * overstrike * 2.6).round() as usize).min(3);
