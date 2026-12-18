@@ -3,8 +3,9 @@
 
 use crate::backend::{
     default_config_dir, open_image_in, render_preset_thumbnail_gpu, render_preview_gpu,
-    rgb_to_render_image, sample_preview_pixel, AppState, HistogramBins, ImageInfo,
+    rgba_to_render_image, sample_preview_pixel, AppState, HistogramBins, ImageInfo,
 };
+use crate::sprite_state::SpriteEditorState;
 use crate::storage::{PresetInfo, SessionDocument, Settings, Storage, ViewState};
 use cyberpunk_engine::params::{StudioState, Value};
 use cyberpunk_engine::Schema;
@@ -39,6 +40,9 @@ pub struct StudioModel {
     pub snapshot_a: Option<StudioState>,
     pub snapshot_b: Option<StudioState>,
     pub rendering: bool,
+    pub sprite: SpriteEditorState,
+    pub sprite_render: Option<Arc<RenderImage>>,
+    playback_task: Option<Task<()>>,
 
     pub view: ViewState,
     pub settings: Settings,
@@ -100,6 +104,9 @@ impl StudioModel {
             snapshot_a: None,
             snapshot_b: None,
             rendering: false,
+            sprite: SpriteEditorState::default(),
+            sprite_render: None,
+            playback_task: None,
 
             view,
             settings,
@@ -153,6 +160,12 @@ impl StudioModel {
     }
 
     pub fn open_path(&mut self, path: PathBuf, quiet: bool, cx: &mut Context<Self>) {
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            if matches!(ext.to_ascii_lowercase().as_str(), "ase" | "aseprite") {
+                self.open_aseprite_path(path, cx);
+                return;
+            }
+        }
         let backend = self.backend.clone();
         cx.spawn(async move |this, cx| {
             let path_clone = path.clone();
@@ -163,7 +176,7 @@ impl StudioModel {
                     let orig = backend
                         .session
                         .get()
-                        .map(|loaded| rgb_to_render_image(&loaded.image));
+                        .map(|loaded| rgba_to_render_image(&loaded.rgba));
                     let settings = backend.storage.load_settings();
                     Ok::<_, String>((info, orig, settings))
                 })
@@ -304,6 +317,12 @@ impl StudioModel {
     }
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
+        if self.sprite.active {
+            if self.sprite.undo() {
+                self.refresh_sprite_render(cx);
+            }
+            return;
+        }
         let Some(prev) = self.past.pop() else {
             return;
         };
@@ -316,6 +335,12 @@ impl StudioModel {
     }
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
+        if self.sprite.active {
+            if self.sprite.redo() {
+                self.refresh_sprite_render(cx);
+            }
+            return;
+        }
         let Some(next) = self.future.pop() else {
             return;
         };
@@ -398,7 +423,7 @@ impl StudioModel {
 
     pub fn set_zoom(&mut self, fit: bool, zoom: f64, cx: &mut Context<Self>) {
         self.view.fit = fit;
-        self.view.zoom = zoom.clamp(0.1, 8.0);
+        self.view.zoom = zoom.clamp(0.1, 64.0);
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -674,6 +699,9 @@ impl StudioModel {
     }
 
     pub fn schedule_preview(&mut self, cx: &mut Context<Self>) {
+        if self.sprite.active && self.sprite.apply_fx_to_sprite {
+            self.refresh_sprite_render(cx);
+        }
         if self.image.is_none() {
             return;
         }
@@ -731,6 +759,243 @@ impl StudioModel {
         }));
     }
 
+    pub fn refresh_sprite_render(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut rgba) = self.sprite.render_current_rgba() {
+            if self.sprite.apply_fx_to_sprite {
+                rgba = cyberpunk_engine::process_state_rgba(&rgba, &self.state);
+            }
+            self.sprite_render = Some(rgba_to_render_image(&rgba));
+        } else {
+            self.sprite_render = None;
+        }
+        cx.notify();
+    }
+
+    pub fn new_blank_sprite(&mut self, width: u32, height: u32, cx: &mut Context<Self>) {
+        self.sprite.new_blank(width, height);
+        self.status = format!("New sprite {width}×{height}");
+        self.set_zoom(true, 1.0, cx);
+        self.refresh_sprite_render(cx);
+    }
+
+    pub fn convert_image_to_sprite(&mut self, cx: &mut Context<Self>) {
+        let Some(loaded) = self.backend.session.get() else {
+            self.status = "Open an image first or create a new sprite".into();
+            cx.notify();
+            return;
+        };
+        let name = self
+            .image
+            .as_ref()
+            .map(|i| i.name.clone())
+            .unwrap_or_else(|| "sprite".into());
+        self.sprite.from_rgba(loaded.rgba.clone(), &name);
+        self.status = format!("Editing sprite {}×{}", loaded.width(), loaded.height());
+        self.refresh_sprite_render(cx);
+    }
+
+    pub fn toggle_sprite_mode(&mut self, cx: &mut Context<Self>) {
+        if !self.sprite.active {
+            if self.sprite.doc.is_none() {
+                if self.backend.session.get().is_some() {
+                    self.convert_image_to_sprite(cx);
+                } else {
+                    self.new_blank_sprite(32, 32, cx);
+                }
+                return;
+            }
+            self.sprite.active = true;
+            self.status = "Sprite Editor active".into();
+            self.refresh_sprite_render(cx);
+        } else {
+            self.sprite.active = false;
+            self.sprite.playing = false;
+            self.playback_task = None;
+            self.status = "FX Studio active".into();
+            cx.notify();
+        }
+    }
+
+    pub fn toggle_sprite_playback(&mut self, cx: &mut Context<Self>) {
+        if !self.sprite.active {
+            return;
+        }
+        self.sprite.playing = !self.sprite.playing;
+        if !self.sprite.playing {
+            self.playback_task = None;
+            self.refresh_sprite_render(cx);
+            return;
+        }
+        self.playback_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let delay_ms = this
+                    .read_with(cx, |m, _| {
+                        if !m.sprite.playing {
+                            return None;
+                        }
+                        m.sprite
+                            .doc
+                            .as_ref()
+                            .and_then(|d| d.frames.get(d.active_frame))
+                            .map(|f| f.duration_ms.max(20))
+                    })
+                    .ok()
+                    .flatten();
+                let Some(ms) = delay_ms else {
+                    break;
+                };
+                cx.background_executor()
+                    .timer(Duration::from_millis(ms as u64))
+                    .await;
+                let keep_going = this
+                    .update(cx, |m, cx| {
+                        if !m.sprite.playing {
+                            return false;
+                        }
+                        m.sprite.step_frame();
+                        m.refresh_sprite_render(cx);
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+        cx.notify();
+    }
+
+    pub fn cycle_grid_size(&mut self, cx: &mut Context<Self>) {
+        self.sprite.grid_size = match self.sprite.grid_size {
+            0 => 1,
+            1 => 8,
+            8 => 16,
+            16 => 32,
+            _ => 0,
+        };
+        self.status = if self.sprite.grid_size == 0 {
+            "Grid hidden".into()
+        } else {
+            format!("Grid {}×{}", self.sprite.grid_size, self.sprite.grid_size)
+        };
+        cx.notify();
+    }
+
+    pub fn toggle_tiled_preview(&mut self, cx: &mut Context<Self>) {
+        self.sprite.tiled_preview = !self.sprite.tiled_preview;
+        self.status = if self.sprite.tiled_preview {
+            "3×3 seamless tile preview ON".into()
+        } else {
+            "Tile preview OFF".into()
+        };
+        cx.notify();
+    }
+
+    pub fn open_aseprite_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("sprite")
+            .to_string();
+        match std::fs::read(&path).and_then(|bytes| {
+            cyberpunk_engine::decode_aseprite(&bytes, &name)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+        }) {
+            Ok(doc) => {
+                let (w, h) = (doc.width, doc.height);
+                self.sprite.set_doc(doc);
+                self.status = format!("Opened Aseprite {name} ({w}×{h})");
+                self.refresh_sprite_render(cx);
+            }
+            Err(e) => {
+                self.status = format!("Failed to open Aseprite: {e}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn save_aseprite_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let Some(doc) = self.sprite.doc.as_ref() else {
+            self.status = "No sprite open to save".into();
+            cx.notify();
+            return;
+        };
+        match cyberpunk_engine::encode_aseprite(doc)
+            .and_then(|b| crate::export::write_atomic(&path, &b).map_err(|e| e.to_string()))
+        {
+            Ok(()) => {
+                self.status = format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy());
+            }
+            Err(e) => {
+                self.status = format!("Aseprite save failed: {e}");
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn import_palette_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("Imported")
+            .to_string();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("")
+            .to_string();
+        match std::fs::read(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|bytes| cyberpunk_engine::Palette::from_bytes(&name, &ext, &bytes))
+        {
+            Ok(pal) => {
+                let count = pal.len();
+                let csv = pal.to_hex_csv();
+                if let Some(doc) = self.sprite.doc.as_mut() {
+                    doc.palette = pal;
+                }
+                self.state.set("palette", csv);
+                self.state.set("theme_custom_colors", self.state.get("palette").cloned().unwrap_or(Value::None));
+                self.status = format!("Imported palette '{name}' ({count} colors)");
+                self.refresh_sprite_render(cx);
+                self.schedule_preview(cx);
+            }
+            Err(e) => {
+                self.status = format!("Palette import failed: {e}");
+                cx.notify();
+            }
+        }
+    }
+
+    pub fn export_palette_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let pal = self
+            .sprite
+            .doc
+            .as_ref()
+            .map(|d| d.palette.clone())
+            .unwrap_or_default();
+        let ext = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .unwrap_or("gpl")
+            .to_ascii_lowercase();
+        let bytes = match ext.as_str() {
+            "ase" => pal.to_ase_bytes(),
+            "hex" => pal.to_hex_file().into_bytes(),
+            "pal" => pal.to_jasc_pal().into_bytes(),
+            _ => pal.to_gpl().into_bytes(),
+        };
+        match crate::export::write_atomic(&path, &bytes) {
+            Ok(()) => {
+                self.status = format!("Exported palette {}", path.file_name().unwrap_or_default().to_string_lossy());
+            }
+            Err(e) => {
+                self.status = format!("Palette export failed: {e}");
+            }
+        }
+        cx.notify();
+    }
+
     pub fn schedule_session_save(&mut self, cx: &mut Context<Self>) {
         let json = self.state.to_json();
         let doc = SessionDocument {
@@ -778,6 +1043,6 @@ pub fn is_supported_image_path(path: &Path) -> bool {
     };
     matches!(
         ext.to_ascii_lowercase().as_str(),
-        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff"
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "tif" | "tiff" | "ase" | "aseprite"
     )
 }

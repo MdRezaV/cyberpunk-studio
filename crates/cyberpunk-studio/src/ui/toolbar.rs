@@ -1,9 +1,9 @@
 //! The top toolbar: file actions, undo/redo, comparison mode, zoom, quality, focus.
 
 use crate::actions::{
-    ExportImage, OpenImage, RandomizeEffects, Redo, SavePreset, ToggleEyedropper, ToggleFocus,
-    ToggleHistogram, Undo, ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit,
-    ZoomIn, ZoomOut,
+    ExportImage, NewSprite, OpenImage, RandomizeEffects, Redo, SavePreset, ToggleEyedropper,
+    ToggleFocus, ToggleGrid, ToggleHistogram, ToggleSpriteMode, ToggleTiled, Undo, ViewOriginal,
+    ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 use crate::state::StudioModel;
 use crate::theme;
@@ -88,6 +88,10 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
     let has_b = m.snapshot_b.is_some();
     let zoom_pct = ((if m.view.fit { 1.0 } else { m.view.zoom }) * 100.0).round() as i32;
     let max_size = m.settings.preview_max_size;
+    let sprite_active = m.sprite.active;
+    let has_doc = has_image || m.sprite.doc.is_some();
+    let grid_on = m.sprite.grid_size > 0;
+    let tiled_on = m.sprite.tiled_preview;
 
     let model_for_quality = model.clone();
     let model_for_a = model.clone();
@@ -132,13 +136,16 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
         )
         .child(separator())
         // File actions
+        .child(toolbar_btn("tb-new", "New", false, false, false, |window, cx| {
+            window.dispatch_action(Box::new(NewSprite), cx);
+        }))
         .child(toolbar_btn("tb-open", "Open", false, false, true, |window, cx| {
             window.dispatch_action(Box::new(OpenImage), cx);
         }))
         .child(toolbar_btn(
             "tb-export",
             "Export",
-            !has_image,
+            !has_doc,
             false,
             true,
             |window, cx| {
@@ -153,6 +160,36 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
             false,
             |window, cx| {
                 window.dispatch_action(Box::new(SavePreset), cx);
+            },
+        ))
+        .child(toolbar_btn(
+            "tb-mode",
+            if sprite_active { "FX Mode" } else { "Pixel" },
+            false,
+            sprite_active,
+            false,
+            |window, cx| {
+                window.dispatch_action(Box::new(ToggleSpriteMode), cx);
+            },
+        ))
+        .child(toolbar_btn(
+            "tb-grid",
+            "Grid",
+            false,
+            grid_on,
+            false,
+            |window, cx| {
+                window.dispatch_action(Box::new(ToggleGrid), cx);
+            },
+        ))
+        .child(toolbar_btn(
+            "tb-tile",
+            "3x3",
+            false,
+            tiled_on,
+            false,
+            |window, cx| {
+                window.dispatch_action(Box::new(ToggleTiled), cx);
             },
         ))
         .child(separator())

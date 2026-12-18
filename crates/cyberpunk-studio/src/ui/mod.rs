@@ -5,23 +5,30 @@ pub mod dialogs;
 pub mod effect_panel;
 pub mod library_panel;
 pub mod param_control;
+pub mod pixel_panels;
 pub mod status_bar;
 pub mod text_input;
+pub mod timeline;
 pub mod toolbar;
 
 use crate::actions::{
-    ClearAll, CloseDialog, CopyImage, ExportImage, OpenImage, PasteImage, RandomizeEffects, Redo,
-    ResetAll, SavePreset, ToggleEyedropper, ToggleFocus, ToggleHistogram, ToggleWipe, Undo,
-    ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    ClearAll, CloseDialog, CopyImage, ExportImage, NewSprite, OpenImage, PasteImage,
+    RandomizeEffects, Redo, ResetAll, SavePreset, ToggleEyedropper, ToggleFocus, ToggleGrid,
+    ToggleHistogram, TogglePlayback, ToggleSpriteMode, ToggleTiled, ToggleWipe, ToolEraser,
+    ToolFill, ToolLine, ToolMarquee, ToolPencil, ToolRect, Undo, ViewOriginal, ViewProcessed,
+    ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 use crate::state::{create_studio_model, is_supported_image_path, save_window_size, StudioModel};
 use crate::theme;
 use crate::ui::canvas::CanvasView;
-use crate::ui::dialogs::{ExportDialog, PresetDialog, PresetDialogMode};
+use crate::ui::dialogs::{ExportDialog, NewSpriteDialog, PresetDialog, PresetDialogMode};
 use crate::ui::effect_panel::EffectPanel;
 use crate::ui::library_panel::LibraryPanel;
+use crate::ui::pixel_panels::{render_sprite_inspector, render_tool_strip};
 use crate::ui::status_bar::render_status_bar;
+use crate::ui::timeline::render_timeline;
 use crate::ui::toolbar::render_toolbar;
+use cyberpunk_engine::tools::Tool;
 use gpui::{
     div, prelude::*, px, Context, Entity, ExternalPaths, FocusHandle, Focusable, Render,
     Subscription, Window,
@@ -35,6 +42,7 @@ pub struct StudioView {
     effects: Entity<EffectPanel>,
     export_dialog: Option<Entity<ExportDialog>>,
     preset_dialog: Option<Entity<PresetDialog>>,
+    new_sprite_dialog: Option<Entity<NewSpriteDialog>>,
     _model_sub: Subscription,
     _bounds_sub: Subscription,
 }
@@ -88,6 +96,7 @@ impl StudioView {
             effects,
             export_dialog: None,
             preset_dialog: None,
+            new_sprite_dialog: None,
             _model_sub,
             _bounds_sub,
         }
@@ -98,8 +107,8 @@ impl StudioView {
         cx.spawn(async move |_this, cx| {
             let file = rfd::AsyncFileDialog::new()
                 .add_filter(
-                    "Images",
-                    &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"],
+                    "Images & Aseprite",
+                    &["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "ase", "aseprite"],
                 )
                 .pick_file()
                 .await;
@@ -114,7 +123,7 @@ impl StudioView {
     }
 
     fn open_export_dialog(&mut self, cx: &mut Context<Self>) {
-        if self.model.read(cx).image.is_none() {
+        if self.model.read(cx).image.is_none() && self.model.read(cx).sprite.doc.is_none() {
             return;
         }
         let view_entity = cx.entity().clone();
@@ -161,11 +170,34 @@ impl StudioView {
         self.preset_dialog = Some(dlg);
         cx.notify();
     }
+
+    fn open_new_sprite_dialog(&mut self, cx: &mut Context<Self>) {
+        let view_entity = cx.entity().clone();
+        let model = self.model.clone();
+        let dlg = cx.new(|cx| {
+            NewSpriteDialog::new(
+                model,
+                move |window, cx| {
+                    view_entity.update(cx, |this, cx| {
+                        this.new_sprite_dialog = None;
+                        this.focus_handle.focus(window, cx);
+                        cx.notify();
+                    });
+                },
+                cx,
+            )
+        });
+        self.new_sprite_dialog = Some(dlg);
+        cx.notify();
+    }
 }
 
 impl Render for StudioView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focus_mode = self.model.read(cx).view.focus;
+        let (focus_mode, sprite_active, show_timeline) = {
+            let m = self.model.read(cx);
+            (m.view.focus, m.sprite.active && m.sprite.doc.is_some(), m.sprite.show_timeline)
+        };
 
         div()
             .id("studio-root")
@@ -181,6 +213,57 @@ impl Render for StudioView {
             // Actions
             .on_action(cx.listener(|this, _: &OpenImage, _w, cx| {
                 this.open_file_dialog(cx);
+            }))
+            .on_action(cx.listener(|this, _: &NewSprite, _w, cx| {
+                this.open_new_sprite_dialog(cx);
+            }))
+            .on_action(cx.listener(|this, _: &ToggleSpriteMode, _w, cx| {
+                this.model.update(cx, |m, cx| m.toggle_sprite_mode(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleGrid, _w, cx| {
+                this.model.update(cx, |m, cx| m.cycle_grid_size(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTiled, _w, cx| {
+                this.model.update(cx, |m, cx| m.toggle_tiled_preview(cx));
+            }))
+            .on_action(cx.listener(|this, _: &TogglePlayback, _w, cx| {
+                this.model.update(cx, |m, cx| m.toggle_sprite_playback(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToolPencil, _w, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.sprite.tool = Tool::Pencil;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToolEraser, _w, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.sprite.tool = Tool::Eraser;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToolFill, _w, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.sprite.tool = Tool::Fill;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToolLine, _w, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.sprite.tool = Tool::Line;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToolRect, _w, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.sprite.tool = Tool::Rect;
+                    cx.notify();
+                });
+            }))
+            .on_action(cx.listener(|this, _: &ToolMarquee, _w, cx| {
+                this.model.update(cx, |m, cx| {
+                    m.sprite.tool = Tool::Marquee;
+                    cx.notify();
+                });
             }))
             .on_action(cx.listener(|this, _: &ExportImage, _w, cx| {
                 this.open_export_dialog(cx);
@@ -249,7 +332,7 @@ impl Render for StudioView {
             .on_action(cx.listener(|this, _: &ZoomIn, _w, cx| {
                 this.model.update(cx, |m, cx| {
                     let base = if m.view.fit { 1.0 } else { m.view.zoom };
-                    m.set_zoom(false, (base * 1.2).min(8.0), cx);
+                    m.set_zoom(false, (base * 1.25).min(64.0), cx);
                 });
             }))
             .on_action(cx.listener(|this, _: &ZoomOut, _w, cx| {
@@ -259,9 +342,13 @@ impl Render for StudioView {
                 });
             }))
             .on_action(cx.listener(|this, _: &CloseDialog, w, cx| {
-                if this.export_dialog.is_some() || this.preset_dialog.is_some() {
+                if this.export_dialog.is_some()
+                    || this.preset_dialog.is_some()
+                    || this.new_sprite_dialog.is_some()
+                {
                     this.export_dialog = None;
                     this.preset_dialog = None;
+                    this.new_sprite_dialog = None;
                     this.focus_handle.focus(w, cx);
                     cx.notify();
                 }
@@ -282,7 +369,7 @@ impl Render for StudioView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when(!focus_mode, |el| {
+                    .when(!focus_mode && !sprite_active, |el| {
                         el.child(
                             div()
                                 .w(px(264.0))
@@ -293,6 +380,9 @@ impl Render for StudioView {
                                 .child(self.library.clone()),
                         )
                     })
+                    .when(!focus_mode && sprite_active, |el| {
+                        el.child(render_tool_strip(&self.model, cx))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -300,7 +390,10 @@ impl Render for StudioView {
                             .h_full()
                             .child(self.canvas.clone()),
                     )
-                    .when(!focus_mode, |el| {
+                    .when(!focus_mode && sprite_active, |el| {
+                        el.child(render_sprite_inspector(&self.model, cx))
+                    })
+                    .when(!focus_mode && !sprite_active, |el| {
                         el.child(
                             div()
                                 .w(px(324.0))
@@ -312,10 +405,15 @@ impl Render for StudioView {
                         )
                     }),
             )
+            // Collapsible animation timeline in Sprite Editor mode
+            .when(sprite_active && show_timeline && !focus_mode, |el| {
+                el.child(render_timeline(&self.model, cx))
+            })
             // Bottom status bar
             .child(render_status_bar(&self.model, cx))
             // Modal dialogs
             .when_some(self.export_dialog.clone(), |el, dlg| el.child(dlg))
             .when_some(self.preset_dialog.clone(), |el, dlg| el.child(dlg))
+            .when_some(self.new_sprite_dialog.clone(), |el, dlg| el.child(dlg))
     }
 }

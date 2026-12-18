@@ -1,6 +1,8 @@
 //! Modal dialogs: Save/Rename Preset and Export Image.
 
-use crate::backend::{export_gif_loop_in, export_image_in};
+use crate::backend::{export_gif_loop_in, export_image_in, export_rgba_scaled_in};
+use crate::export::{encode_sprite_gif, write_atomic, write_sprite_sheet, ExportScale};
+use cyberpunk_engine::SheetLayout;
 use crate::state::StudioModel;
 use crate::theme;
 use crate::ui::param_control::render_switch;
@@ -228,6 +230,8 @@ enum ExportFormatKind {
     Tiff,
     Bmp,
     GifLoop,
+    SpriteSheet,
+    Aseprite,
 }
 
 impl ExportFormatKind {
@@ -238,7 +242,9 @@ impl ExportFormatKind {
             Self::Webp => "WebP",
             Self::Tiff => "TIFF",
             Self::Bmp => "BMP",
-            Self::GifLoop => "GIF Loop",
+            Self::GifLoop => "GIF",
+            Self::SpriteSheet => "Sheet",
+            Self::Aseprite => "ASE",
         }
     }
 
@@ -250,6 +256,8 @@ impl ExportFormatKind {
             Self::Tiff => "tiff",
             Self::Bmp => "bmp",
             Self::GifLoop => "gif",
+            Self::SpriteSheet => "png",
+            Self::Aseprite => "aseprite",
         }
     }
 }
@@ -257,6 +265,7 @@ impl ExportFormatKind {
 pub struct ExportDialog {
     model: Entity<StudioModel>,
     format: ExportFormatKind,
+    scale: ExportScale,
     quality: u8,
     preserve_exif: bool,
     target: Option<PathBuf>,
@@ -277,6 +286,7 @@ impl ExportDialog {
         Self {
             model,
             format: ExportFormatKind::Png,
+            scale: ExportScale::X1,
             quality: settings.export_quality.clamp(10, 100),
             preserve_exif: settings.preserve_exif,
             target: None,
@@ -350,28 +360,107 @@ impl ExportDialog {
         self.busy = true;
         cx.notify();
 
-        let (backend, state_json, quality, preserve_exif) = {
+        let (backend, state_json, quality, preserve_exif, scale, sprite_doc, sprite_active, apply_fx) = {
             let m = self.model.read(cx);
             (
                 m.backend.clone(),
                 m.state.to_json(),
                 self.quality,
                 self.preserve_exif,
+                self.scale,
+                m.sprite.doc.clone(),
+                m.sprite.active,
+                m.sprite.apply_fx_to_sprite,
             )
         };
         let model = self.model.clone();
 
         let format_kind = self.format;
+        let scale_factor: u32 = match scale {
+            ExportScale::X2 => 2,
+            ExportScale::X4 => 4,
+            ExportScale::X8 => 8,
+            ExportScale::X16 => 16,
+            _ => 1,
+        };
         cx.spawn(async move |this, cx| {
             let path_clone = path.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    if format_kind == ExportFormatKind::GifLoop {
-                        export_gif_loop_in(&backend, &state_json, &path_clone, 12, 10)
-                    } else {
-                        export_image_in(&backend, &state_json, &path_clone, quality, preserve_exif)
+                    if format_kind == ExportFormatKind::Aseprite {
+                        let doc = sprite_doc
+                            .ok_or_else(|| "No sprite open for .aseprite export".to_string())?;
+                        let bytes = cyberpunk_engine::encode_aseprite(&doc)?;
+                        write_atomic(&path_clone, &bytes).map_err(|e| e.to_string())?;
+                        return Ok(crate::backend::ExportInfo {
+                            path: path_clone.to_string_lossy().to_string(),
+                            bytes: bytes.len() as u64,
+                        });
                     }
+                    if format_kind == ExportFormatKind::SpriteSheet {
+                        let doc = sprite_doc
+                            .ok_or_else(|| "No sprite open for sprite sheet export".to_string())?;
+                        let (png_b, json_b) = write_sprite_sheet(
+                            &doc,
+                            &path_clone,
+                            SheetLayout::Horizontal,
+                            0,
+                            scale_factor,
+                        )
+                        .map_err(|e| e.to_string())?;
+                        return Ok(crate::backend::ExportInfo {
+                            path: format!("{} (+ .json)", path_clone.to_string_lossy()),
+                            bytes: png_b + json_b,
+                        });
+                    }
+                    if format_kind == ExportFormatKind::GifLoop {
+                        if let Some(doc) = sprite_doc.filter(|_| sprite_active) {
+                            let fx = if apply_fx {
+                                Some(cyberpunk_engine::StudioState::from_json(&state_json))
+                            } else {
+                                None
+                            };
+                            let bytes = encode_sprite_gif(&doc, fx.as_ref(), scale_factor)
+                                .map_err(|e| e.to_string())?;
+                            write_atomic(&path_clone, &bytes).map_err(|e| e.to_string())?;
+                            return Ok(crate::backend::ExportInfo {
+                                path: path_clone.to_string_lossy().to_string(),
+                                bytes: bytes.len() as u64,
+                            });
+                        }
+                        return export_gif_loop_in(&backend, &state_json, &path_clone, 12, 10);
+                    }
+                    if let Some(doc) = sprite_doc.filter(|_| sprite_active) {
+                        let mut rgba = doc.composite_frame(doc.active_frame);
+                        if apply_fx {
+                            let st = cyberpunk_engine::StudioState::from_json(&state_json);
+                            rgba = cyberpunk_engine::process_state_rgba(&rgba, &st);
+                        }
+                        return export_rgba_scaled_in(
+                            &rgba,
+                            &path_clone,
+                            quality,
+                            scale,
+                            None,
+                            false,
+                        );
+                    }
+                    if scale != ExportScale::X1 {
+                        if let Some(loaded) = backend.session.get() {
+                            let st = cyberpunk_engine::StudioState::from_json(&state_json);
+                            let rgba = cyberpunk_engine::process_state_rgba(&loaded.rgba, &st);
+                            return export_rgba_scaled_in(
+                                &rgba,
+                                &path_clone,
+                                quality,
+                                scale,
+                                loaded.exif.as_deref(),
+                                preserve_exif,
+                            );
+                        }
+                    }
+                    export_image_in(&backend, &state_json, &path_clone, quality, preserve_exif)
                 })
                 .await;
 
@@ -420,7 +509,10 @@ impl ExportDialog {
 
 impl Render for ExportDialog {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let has_image = self.model.read(cx).image.is_some();
+        let has_image = {
+            let m = self.model.read(cx);
+            m.image.is_some() || m.sprite.doc.is_some()
+        };
         let quality_applies = self.format != ExportFormatKind::Png;
         let q_ratio = ((self.quality as f32 - 10.0) / 90.0).clamp(0.0, 1.0);
         let q_bounds = self.quality_bounds.clone();
@@ -485,6 +577,8 @@ impl Render for ExportDialog {
                                         ExportFormatKind::Tiff,
                                         ExportFormatKind::Bmp,
                                         ExportFormatKind::GifLoop,
+                                        ExportFormatKind::SpriteSheet,
+                                        ExportFormatKind::Aseprite,
                                     ]
                                     .into_iter()
                                     .enumerate()
@@ -524,6 +618,70 @@ impl Render for ExportDialog {
                                             .child(fmt.label())
                                     }),
                                 ),
+                            ),
+                    )
+                    // Integer / pixel-art upscale selector
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .text_color(theme::muted_fg())
+                                    .child("Pixel Scale / Upscaler"),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(4.0))
+                                    .children(
+                                        [
+                                            ExportScale::X1,
+                                            ExportScale::X2,
+                                            ExportScale::X4,
+                                            ExportScale::X8,
+                                            ExportScale::X16,
+                                            ExportScale::Scale2x,
+                                            ExportScale::Scale3x,
+                                        ]
+                                        .into_iter()
+                                        .enumerate()
+                                        .map(|(i, sc)| {
+                                            let active = self.scale == sc;
+                                            div()
+                                                .id(SharedString::from(format!("escale-{i}")))
+                                                .flex_1()
+                                                .h(px(26.0))
+                                                .border_2()
+                                                .border_color(if active {
+                                                    theme::primary()
+                                                } else {
+                                                    theme::border()
+                                                })
+                                                .bg(if active {
+                                                    theme::primary()
+                                                } else {
+                                                    theme::input_bg()
+                                                })
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(10.0))
+                                                .text_color(if active {
+                                                    theme::primary_fg()
+                                                } else {
+                                                    theme::muted_fg()
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.scale = sc;
+                                                    cx.notify();
+                                                }))
+                                                .child(sc.label())
+                                        }),
+                                    ),
                             ),
                     )
                     // Quality slider
@@ -813,6 +971,156 @@ impl Render for ExportDialog {
                                             }))
                                     })
                                     .child(if self.busy { "Exporting..." } else { "Export" }),
+                            ),
+                    ),
+            )
+    }
+}
+
+/// Dialog for creating a new blank pixel-art sprite document.
+pub struct NewSpriteDialog {
+    model: Entity<StudioModel>,
+    width: u32,
+    height: u32,
+    on_close: Box<dyn Fn(&mut Window, &mut gpui::App)>,
+}
+
+impl NewSpriteDialog {
+    pub fn new(
+        model: Entity<StudioModel>,
+        on_close: impl Fn(&mut Window, &mut gpui::App) + 'static,
+        _cx: &mut Context<Self>,
+    ) -> Self {
+        Self {
+            model,
+            width: 32,
+            height: 32,
+            on_close: Box::new(on_close),
+        }
+    }
+
+    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (w, h) = (self.width.clamp(1, 1024), self.height.clamp(1, 1024));
+        self.model.update(cx, |m, cx| m.new_blank_sprite(w, h, cx));
+        (self.on_close)(window, cx);
+    }
+}
+
+impl Render for NewSpriteDialog {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let presets = [(16u32, 16u32), (32, 32), (64, 64), (128, 128), (256, 256), (32, 48)];
+        div()
+            .id("new-sprite-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(theme::overlay_scrim())
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(
+                div()
+                    .w(px(380.0))
+                    .p(px(20.0))
+                    .bg(theme::surface())
+                    .border_2()
+                    .border_color(theme::border())
+                    .shadow(theme::pixel_shadow())
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .text_size(px(14.0))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .text_color(theme::fg())
+                            .child("NEW PIXEL SPRITE"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme::muted_fg())
+                            .child("Choose a canvas size (transparent RGBA background)."),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(6.0))
+                            .children(presets.into_iter().map(|(pw, ph)| {
+                                let active = self.width == pw && self.height == ph;
+                                div()
+                                    .id(SharedString::from(format!("ns-{pw}x{ph}")))
+                                    .px(px(10.0))
+                                    .py(px(6.0))
+                                    .border_2()
+                                    .border_color(if active {
+                                        theme::primary()
+                                    } else {
+                                        theme::border()
+                                    })
+                                    .bg(if active {
+                                        theme::primary()
+                                    } else {
+                                        theme::input_bg()
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(if active {
+                                        theme::primary_fg()
+                                    } else {
+                                        theme::fg()
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.width = pw;
+                                        this.height = ph;
+                                        cx.notify();
+                                    }))
+                                    .child(format!("{pw}x{ph}"))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("ns-cancel")
+                                    .h(px(30.0))
+                                    .px(px(12.0))
+                                    .border_2()
+                                    .border_color(theme::border())
+                                    .bg(theme::card_muted())
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.0))
+                                    .text_color(theme::fg())
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        (this.on_close)(w, cx);
+                                    }))
+                                    .child("Cancel"),
+                            )
+                            .child(
+                                div()
+                                    .id("ns-create")
+                                    .h(px(30.0))
+                                    .px(px(14.0))
+                                    .border_2()
+                                    .border_color(theme::primary())
+                                    .bg(theme::primary())
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.0))
+                                    .font_weight(gpui::FontWeight::BOLD)
+                                    .text_color(theme::primary_fg())
+                                    .shadow(theme::pixel_shadow_sm())
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        this.create(w, cx);
+                                    }))
+                                    .child(format!("Create {}x{}", self.width, self.height)),
                             ),
                     ),
             )

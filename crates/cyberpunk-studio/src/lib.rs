@@ -2,6 +2,7 @@ pub mod actions;
 pub mod backend;
 pub mod export;
 pub mod session;
+pub mod sprite_state;
 pub mod state;
 pub mod storage;
 pub mod theme;

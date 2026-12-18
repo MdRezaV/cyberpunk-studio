@@ -1,6 +1,6 @@
 //! The image session: the currently open image and its metadata.
 
-use image::RgbImage;
+use image::{RgbImage, RgbaImage};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -11,17 +11,32 @@ pub struct LoadedImage {
     #[allow(dead_code)]
     pub path: PathBuf,
     pub image: RgbImage,
+    /// Full RGBA image preserving transparency.
+    pub rgba: RgbaImage,
     /// The raw EXIF (TIFF) payload of the source, if it had one.
     pub exif: Option<Vec<u8>>,
 }
 
 impl LoadedImage {
+    pub fn from_rgba(path: PathBuf, rgba: RgbaImage, exif: Option<Vec<u8>>) -> Self {
+        let image = RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
+            let p = rgba.get_pixel(x, y).0;
+            image::Rgb([p[0], p[1], p[2]])
+        });
+        Self {
+            path,
+            image,
+            rgba,
+            exif,
+        }
+    }
+
     pub fn width(&self) -> u32 {
-        self.image.width()
+        self.rgba.width()
     }
 
     pub fn height(&self) -> u32 {
-        self.image.height()
+        self.rgba.height()
     }
 }
 
@@ -66,17 +81,36 @@ pub enum LoadError {
     Decode(String),
 }
 
-/// Load an image from disk.
+/// Load an image from disk, preserving alpha channel.
 pub fn load_image(path: &Path) -> Result<Arc<LoadedImage>, LoadError> {
     let bytes = std::fs::read(path).map_err(|error| LoadError::Io(error.to_string()))?;
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if ext == "ase" || ext == "aseprite" {
+        let name = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("sprite");
+        let doc = cyberpunk_engine::decode_aseprite(&bytes, name).map_err(LoadError::Decode)?;
+        let rgba = doc.composite_frame(0);
+        return Ok(Arc::new(LoadedImage::from_rgba(
+            path.to_path_buf(),
+            rgba,
+            None,
+        )));
+    }
     let decoded = image::load_from_memory(&bytes)
         .map_err(|error| LoadError::Decode(error.to_string()))?;
     let exif = extract_exif(&bytes);
-    Ok(Arc::new(LoadedImage {
-        path: path.to_path_buf(),
-        image: decoded.to_rgb8(),
+    let rgba = decoded.to_rgba8();
+    Ok(Arc::new(LoadedImage::from_rgba(
+        path.to_path_buf(),
+        rgba,
         exif,
-    }))
+    )))
 }
 
 /// Extract the raw EXIF (TIFF) payload of an encoded image.

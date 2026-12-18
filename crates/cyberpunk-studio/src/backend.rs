@@ -199,6 +199,48 @@ pub fn rgb_to_render_image(rgb: &RgbImage) -> Arc<RenderImage> {
     Arc::new(RenderImage::new(smallvec![Frame::new(rgba_img)]))
 }
 
+/// Convert an `RgbaImage` directly into a GPUI `RenderImage` (BGRA8), preserving alpha.
+pub fn rgba_to_render_image(rgba: &RgbaImage) -> Arc<RenderImage> {
+    let (w, h) = rgba.dimensions();
+    let src = rgba.as_raw();
+    let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+    for (dst, px) in bgra.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        dst[0] = px[2];
+        dst[1] = px[1];
+        dst[2] = px[0];
+        dst[3] = px[3];
+    }
+    let img = RgbaImage::from_raw(w, h, bgra).expect("valid BGRA buffer");
+    Arc::new(RenderImage::new(smallvec![Frame::new(img)]))
+}
+
+/// Render an RGBA image with optional effects & integer/EPX upscaling to disk.
+pub fn export_rgba_scaled_in(
+    rgba: &RgbaImage,
+    path: &Path,
+    quality: u8,
+    scale: export::ExportScale,
+    exif: Option<&[u8]>,
+    preserve_exif: bool,
+) -> Result<ExportInfo, String> {
+    let format = OutputFormat::from_path(path).ok_or_else(|| {
+        format!(
+            "Unsupported output format: {}",
+            path.extension()
+                .map(|extension| extension.to_string_lossy().to_string())
+                .unwrap_or_default()
+        )
+    })?;
+    let scaled = scale.apply_rgba(rgba);
+    let bytes = export::encode_rgba(&scaled, format, quality, exif, preserve_exif)
+        .map_err(|e| e.to_string())?;
+    export::write_atomic(path, &bytes).map_err(|e| e.to_string())?;
+    Ok(ExportInfo {
+        path: path.to_string_lossy().to_string(),
+        bytes: bytes.len() as u64,
+    })
+}
+
 /// Render a preview of the current state as PNG bytes (for tests).
 pub fn render_preview_in(
     state: &AppState,
@@ -252,7 +294,23 @@ pub fn render_preview_gpu(
     } else {
         None
     };
-    let image = rgb_to_render_image(&rendered);
+    let has_alpha = loaded.rgba.pixels().any(|p| p[3] < 255);
+    let image = if has_alpha {
+        let params = cyberpunk_engine::EngineParams::from_state(studio_state);
+        let seed = cyberpunk_engine::seed_for(studio_state);
+        let src_rgba = if max_edge > 0 && loaded.width().max(loaded.height()) > max_edge {
+            let s = max_edge as f64 / loaded.width().max(loaded.height()) as f64;
+            let nw = ((loaded.width() as f64 * s).round() as u32).max(1);
+            let nh = ((loaded.height() as f64 * s).round() as u32).max(1);
+            image::imageops::resize(&loaded.rgba, nw, nh, FilterType::Nearest)
+        } else {
+            loaded.rgba.clone()
+        };
+        let rendered_rgba = cyberpunk_engine::process_rgba(&src_rgba, &params, seed);
+        rgba_to_render_image(&rendered_rgba)
+    } else {
+        rgb_to_render_image(&rendered)
+    };
     if let Ok(mut guard) = state.last_preview_rgb.lock() {
         *guard = Some(Arc::new(rendered));
     }

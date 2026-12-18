@@ -1,12 +1,14 @@
 # Cyberpunk Studio
 
-A retro-futuristic image workstation. Pure-Rust desktop app built with **GPUI**
-and a pure-Rust image processing engine.
+A retro-futuristic image & pixel-art workstation. Pure-Rust desktop app built with **GPUI**
+and a pure-Rust image/sprite processing engine.
 
-Twenty-five effects, reorderable stack with per-effect blend modes and opacity,
-incremental stage caching, live RGB histogram, A/B snapshots, presets,
-before/after comparison, headless batch CLI, and full-resolution or animated GIF
-export — rendered directly to the GPU without any webview or Node.js runtime.
+Twenty-seven non-destructive effects, reorderable stack with per-effect blend modes and opacity,
+full **RGBA transparency**, Oklab perceptual quantization, 9 dithering algorithms, auto-outline,
+orphan cleanup, smart pixelation & pixel-grid detection, EPX Scale2x/3x upscalers, plus a built-in
+**Pixel Art / Sprite Editor** with raster layers, drawing tools, symmetry, first-class palette
+management (`.gpl`/`.hex`/`.pal`/`.ase`), frame-based animation timeline with onion skinning &
+tags, sprite sheet + JSON atlas export, and native **Aseprite (`.ase`/`.aseprite`)** import/export.
 
 ---
 
@@ -23,9 +25,9 @@ export — rendered directly to the GPU without any webview or Node.js runtime.
 
 ```bash
 cargo run -p cyberpunk-studio          # launches the GPUI desktop app
-cargo run -p cyberpunk-cli -- --help   # headless batch CLI / GIF loop generator
+cargo run -p cyberpunk-cli -- --help   # headless batch CLI / GIF / sprite sheet tool
 cargo test --workspace                 # runs engine + studio tests
-cargo test -p cyberpunk-engine         # runs engine tests only
+cargo test -p cyberpunk-engine         # runs engine + pixel-art tests only
 cargo build --release -p cyberpunk-studio -p cyberpunk-cli
 ```
 
@@ -33,64 +35,57 @@ cargo build --release -p cyberpunk-studio -p cyberpunk-cli
 
 ## Features
 
-**Workspace**
+**FX Studio (Non-destructive pipeline)**
 
-* Drag & drop an image onto the window, or use **Open** (`Ctrl+O`).
-* Live preview: the pipeline re-runs from the *immutable original* whenever a
-  parameter changes (120 ms debounce, stale results are dropped) and uploads
-  directly to a GPUI `RenderImage`.
-* Comparison modes: before/after **Wipe** (draggable divider), **Split**
-  (side-by-side), **Processed**, **Original**.
-* Zoom around cursor / pan / fit, actual size (`1:1`), focus mode (`F11` hides
-  the side panels).
-* Undo / redo with 600 ms coalescing of quick edits.
+* Drag & drop any image or `.ase`/`.aseprite` file onto the window, or use **Open** (`Ctrl+O`).
+* **27 reorderable effect groups**: `transform`, `tone`, `color`, `color_theme`, `posterize`,
+  `pixelate` (nearest, average, mode, Oklab k-means, edge-aware), `irregular_pixels`,
+  `typewriter`, `quantize` (redmean, Oklab, RGB + 9 dithering modes & dither strength),
+  `chromatic`, `glitch`, `noise`, `neon`, `scanlines`, `vignette`, `vhs`, `halftone`, `bloom`,
+  `pixelsort`, `gradient`, `crt`, `anamorphic`, `blueprint`, `datamosh`, `ansi_art`,
+  `pixel_cleanup` (orphan removal & alpha de-fringing), and `auto_outline` (4-way, 8-way, inner).
+* Comparison modes: **Wipe**, **Split**, **Processed**, **Original**.
+* Live RGB/Luma histogram, eyedropper, A/B snapshots, 12 built-in looks, and custom JSON presets.
+* Full **RGBA transparency** support across the engine, canvas checkerboard, and PNG/WebP/TIFF/GIF export.
 
-**The session**
+**Pixel Art / Sprite Editor (`Tab` or `New` / `Pixel`)**
 
-The studio remembers what it was doing, so the next launch finds it as it was
-left:
+* **New blank sprite** dialog (`Ctrl+N`) with presets (`16x16`, `32x32`, `64x64`, `128x128`, `256x256`).
+* **14 drawing tools**: Pencil (with pixel-perfect L-corner cleaner), Eraser, Flood Fill (contiguous/global),
+  Line, Rect, Filled Rect, Ellipse, Filled Ellipse, Bayer 4×4 Dither Brush, Shade Brush (darken/lighten),
+  Marquee, Lasso, Move, and Eyedropper.
+* **Symmetry axes**: Mirror Horizontal, Mirror Vertical, Radial 4-way, with live canvas guide lines.
+* **Raster Layer Stack**: add, duplicate, delete, reorder, visibility, lock, opacity, blend modes
+  (`Normal`, `Multiply`, `Screen`, `Overlay`, `Diff`, `Add`, `Darken`, `Lighten`), Flatten, plus
+  optional **Live FX** overlay on top of raw pixel layers.
+* **Palette Manager**: visual swatches (left = FG, right = BG), hue-shifted ramp generator, live
+  color usage & unused-swatch pruning, **Indexed Color Mode** (swatch edits remap pixels live),
+  built-in classic palettes (`Sweetie 16`, `PICO-8`, `EDG 32`, `DB16`, `GameBoy DMG`, `CGA`,
+  `Dark Mocha`, `Nord`, `Dracula`), and import/export for `.gpl`, `.hex`, `.pal`, and `.ase`.
+* **Animation Timeline**: add/duplicate/delete frames, per-frame duration (`ms`), Play/Pause preview,
+  **Onion Skinning**, and animation tags.
+* **Canvas aids**: zoom up to **64×** (`6400%`), configurable pixel/tile grid (`1×1`, `8×8`, `16×16`,
+  `32×32`), transparency checkerboard, hover pixel reticle + `(X, Y)` readout, and **3×3 seamless
+  tiled preview**.
 
-| What | Where |
-|---|---|
-| The open picture, parameters, enabled groups, view mode & zoom | `session.json` |
-| Preview quality, export quality, EXIF, last export folder, recent files | `settings.json` |
-| The size of the window | `window.json` |
+**Export & Interoperability**
 
-**Effect stack**
-
-* **Reorderable stack & blending**: All 25 effect groups are generated from
-  `cyberpunk-engine`'s parameter schema (`transform`, `tone`, `color`,
-  `color_theme`, `posterize`, `pixelate`, `irregular_pixels`, `typewriter`,
-  `quantize`, `chromatic`, `glitch`, `noise`, `neon`, `scanlines`, `vignette`,
-  `vhs`, `halftone`, `bloom`, `pixelsort`, `gradient`, `crt`, `anamorphic`,
-  `blueprint`, `datamosh`, `ansi_art`). Each group has up/down reorder buttons,
-  per-group `BLEND` mode (`normal`, `screen`, `overlay`, `multiply`,
-  `difference`), `MIX` opacity, on/off switch, and per-group reset.
-* **Stage caching**: `PipelineCache` caches intermediate buffers so tweaking
-  late effects skips earlier heavy stages.
-
-**Library**
-
-* Twelve built-in looks with live-rendered thumbnails: `cyberpunk`, `retro_wave`,
-  `blade_runner`, `dark_mocha`, `nord`, `dracula`, `gameboy_dmg`, `matrix_code`,
-  `glitch_core`, `riso_print`, `landscape_vivid`, `clean_sharp`.
-* Custom presets: save, rename, delete. Stored as one JSON file per preset in
-  `~/.config/studio.cyberpunk.app/presets` on Linux.
-* Recent files list.
-
-**Export**
-
-PNG, JPEG, WebP, TIFF, BMP, and animated looping **GIF** (deterministic seed +
-glitch/VHS pulse progression). JPEG/WebP expose a quality setting, EXIF can be
-preserved, and overwriting an existing file asks first.
+* PNG, JPEG, WebP, TIFF, BMP, animated GIF (FX loop or real sprite timeline frames).
+* **Integer & Pixel-Art Upscaling**: `1×`, `2×`, `4×`, `8×`, `16×` nearest-neighbor, plus **EPX Scale2x / Scale3x**.
+* **Sprite Sheet + JSON metadata** sidecar export (Aseprite-compatible rects, durations, frameTags).
+* Native **Aseprite (`.ase`/`.aseprite`)** binary import & export (layers, blend modes, opacity,
+  zlib-compressed cels, frame durations, palette, and tags).
 
 **CLI / Batch mode**
 
 ```bash
 cyberpunk-cli input.png -p cyberpunk -o out.png
-cyberpunk-cli ./photos -p retro_wave -f webp -o ./out
+cyberpunk-cli photo.png --palette pico8 --dither atkinson --oklab --upscale 4x -o pixel.png
+cyberpunk-cli sprite.png --outline 000000 --cleanup-orphans --upscale scale2x -o out.png
+cyberpunk-cli hero.aseprite --sprite-sheet --upscale 2x -o hero_sheet.png
 cyberpunk-cli input.png -p glitch_core --frames 12 --fps 10 -o loop.gif
 cyberpunk-cli --list-presets
+cyberpunk-cli --list-palettes
 ```
 
 ---
@@ -99,21 +94,19 @@ cyberpunk-cli --list-presets
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl+O` | Open image |
-| `Ctrl+E` | Export |
-| `Ctrl+S` | Save preset |
+| `Ctrl+O` / `Ctrl+N` | Open image or `.aseprite` / New pixel sprite |
+| `Ctrl+E` / `Ctrl+S` | Export / Save preset |
+| `Tab` | Toggle FX Studio / Pixel Sprite Editor |
+| `Ctrl+G` / `Ctrl+T` | Cycle pixel/tile grid / Toggle 3×3 seamless tile preview |
+| `Space` | Play / Pause animation timeline |
+| `B` / `E` / `G` / `L` / `U` / `M` | Pencil / Eraser / Fill / Line / Rect / Marquee |
 | `Ctrl+Z` / `Ctrl+Y` / `Ctrl+Shift+Z` | Undo / redo |
-| `C` | Toggle before/after wipe |
-| `O` / `P` / `W` / `S` | Original / processed / wipe / split view |
+| `C` / `O` / `P` / `W` / `S` | Wipe toggle / Original / Processed / Wipe / Split view |
 | `F11` | Focus the canvas |
-| `Ctrl+0` | Fit to window |
-| `Ctrl+1` | Actual size (100%) |
-| `Ctrl++` / `Ctrl+-` | Zoom in / out |
-| `Ctrl+V` / `Ctrl+Shift+C` | Paste image / copy preview (Linux `wl-paste`/`xclip`) |
-| `I` | Toggle canvas eyedropper |
-| `H` | Toggle live RGB/Luma histogram |
-| `R` | Mutate / randomize effects |
-| `Ctrl+Shift+R` | Reset every effect |
+| `Ctrl+0` / `Ctrl+1` | Fit to window / Actual size (100%) |
+| `Ctrl++` / `Ctrl+-` | Zoom in (up to 64×) / Zoom out |
+| `Ctrl+V` / `Ctrl+Shift+C` | Paste image / copy preview |
+| `I` / `H` / `R` / `Ctrl+Shift+R` | Eyedropper / Histogram / Mutate / Reset all |
 
 ---
 
@@ -124,7 +117,7 @@ cyberpunk/
 ├── Cargo.toml
 ├── rust-toolchain.toml
 └── crates/
-    ├── cyberpunk-engine/   # pure Rust image engine (no UI, no I/O)
-    ├── cyberpunk-studio/   # GPUI desktop app, storage, export, and tests
-    └── cyberpunk-cli/      # headless batch processor & GIF loop generator
+    ├── cyberpunk-engine/   # pure Rust image & pixel-art engine (no UI, no I/O)
+    ├── cyberpunk-studio/   # GPUI desktop app, sprite editor, storage, export, tests
+    └── cyberpunk-cli/      # headless batch processor, sprite sheets, GIF loop generator
 ```
