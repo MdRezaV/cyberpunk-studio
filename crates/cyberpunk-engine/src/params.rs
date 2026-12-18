@@ -37,6 +37,7 @@ pub enum ParamKind {
     Enum,
     Hex,
     Colors,
+    Text,
 }
 
 /// A single parameter value.
@@ -396,6 +397,126 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .advanced()
                     .desc("Seed controlling the random irregular cell layout.")
                     .target("irregular_pixels(img, config, seed)"),
+            ],
+        ),
+        group(
+            "typewriter",
+            "Typewriter Art",
+            "Reconstructs the image using free-placed monospace typewriter characters and overstrikes.",
+            "typewriter",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("typewriter_layout", "Placement", ParamKind::Enum, "typewriter")
+                    .choices(&["free", "carriage", "contour"])
+                    .default("free")
+                    .neutral("free")
+                    .desc(
+                        "How characters are placed: free (scattered anywhere with overstrikes), \
+                         carriage (loose mechanical typewriter lines with drift), or contour \
+                         (clustered along edges and shadows).",
+                    )
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_font", "Font", ParamKind::Enum, "typewriter")
+                    .choices(&["typewriter", "mono", "pixel"])
+                    .default("typewriter")
+                    .neutral("typewriter")
+                    .desc("Monospace font style: classic slab-serif typewriter, clean mono, or Geist Pixel.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_text_mode", "Text Mode", ParamKind::Enum, "typewriter")
+                    .choices(&["density", "phrase"])
+                    .default("density")
+                    .neutral("density")
+                    .desc(
+                        "Tone Match ranks characters by ink weight; Type Phrase types your exact \
+                         text sequentially across the image.",
+                    )
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_chars", "Characters", ParamKind::Text, "typewriter")
+                    .default(" .:-=+*#%@MW")
+                    .neutral(" .:-=+*#%@MW")
+                    .placeholder(" .:-=+*#%@MW")
+                    .desc("Characters or custom phrase used to build the typewriter image.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_size", "Font Size", ParamKind::Int, "typewriter")
+                    .range(6.0, 72.0, 1.0)
+                    .unit("px")
+                    .default(16)
+                    .neutral(16)
+                    .desc("Size of each struck typewriter character in pixels.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_density", "Density", ParamKind::Float, "typewriter")
+                    .range(0.1, 2.0, 0.02)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(1.0)
+                    .desc("How densely characters pack across the canvas.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_color_mode", "Color Mode", ParamKind::Enum, "typewriter")
+                    .choices(&["classic", "photo_paper", "photo_dark", "inverted"])
+                    .default("classic")
+                    .neutral("classic")
+                    .desc(
+                        "Classic Ink on cream paper, Photo Color on paper or dark canvas, or \
+                         Inverted light ink on dark.",
+                    )
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_overstrike", "Overstrike", ParamKind::Float, "typewriter")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.55)
+                    .neutral(0.55)
+                    .advanced()
+                    .desc("How many overlapping character strikes build up dense regions.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_jitter", "Position Jitter", ParamKind::Float, "typewriter")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.75)
+                    .neutral(0.75)
+                    .advanced()
+                    .desc("Breaks rigid grid alignment with organic mechanical offset.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_tilt", "Key Tilt", ParamKind::Float, "typewriter")
+                    .range(0.0, 45.0, 1.0)
+                    .unit("°")
+                    .default(4.0)
+                    .neutral(4.0)
+                    .advanced()
+                    .desc("Maximum random tilt angle per character strike.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_ink_wear", "Ribbon Wear", ParamKind::Float, "typewriter")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.25)
+                    .neutral(0.25)
+                    .advanced()
+                    .desc("Mechanical ink pressure variation and subtle paper grain.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_ink", "Ink Color", ParamKind::Hex, "typewriter")
+                    .default("#1e1a18")
+                    .neutral("#1e1a18")
+                    .placeholder("#1e1a18")
+                    .advanced()
+                    .desc("Monochrome ink color used in Classic Ink and Inverted modes.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_paper", "Paper Color", ParamKind::Hex, "typewriter")
+                    .default("#f2ece1")
+                    .neutral("#f2ece1")
+                    .placeholder("#f2ece1")
+                    .advanced()
+                    .desc("Background paper color.")
+                    .target("typewriter(img, config, seed)"),
+                ParamSpec::new("typewriter_seed", "Layout Seed", ParamKind::Int, "typewriter")
+                    .range(1.0, 100.0, 1.0)
+                    .default(1)
+                    .neutral(1)
+                    .advanced()
+                    .desc("Seed controlling the typewriter scatter and key strikes.")
+                    .target("typewriter(img, config, seed)"),
             ],
         ),
         group(
@@ -922,7 +1043,7 @@ fn coerce(spec: &ParamSpec, raw: &Json) -> Value {
             }
             None => spec.default.clone(),
         },
-        ParamKind::Hex => raw
+        ParamKind::Hex | ParamKind::Text => raw
             .as_str()
             .map(|s| Value::Text(s.to_string()))
             .unwrap_or_else(|| spec.default.clone()),
@@ -960,6 +1081,7 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                     | "posterize"
                     | "pixelate"
                     | "irregular_pixels"
+                    | "typewriter"
                     | "quantize"
                     | "chromatic"
                     | "glitch"
@@ -1048,6 +1170,7 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                     spec.group.as_str(),
                     "posterize"
                         | "irregular_pixels"
+                        | "typewriter"
                         | "neon"
                         | "halftone"
                         | "gradient"

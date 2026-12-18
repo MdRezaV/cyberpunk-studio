@@ -4,6 +4,10 @@ use cyberpunk_engine::effects::{
     color, geometry, glow,
     irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
     noise, pixel_sort,
+    typewriter::{
+        self, TypewriterColorMode, TypewriterConfig, TypewriterFont, TypewriterLayout,
+        TypewriterTextMode,
+    },
 };
 use cyberpunk_engine::params::{self, StudioState, Value};
 use cyberpunk_engine::pipeline::{process, EngineParams};
@@ -553,6 +557,130 @@ fn irregular_pixels_schema_and_pipeline_integration() {
     });
     let from_preset = params::state_from_preset(&preset);
     assert!(from_preset.is_enabled("irregular_pixels"));
+
+    let out = cyberpunk_engine::process_state(&sample(), &state);
+    assert_eq!(out.dimensions(), (32, 24));
+}
+
+#[test]
+fn typewriter_layouts_and_fonts_are_deterministic() {
+    let image = sample();
+    for layout in [
+        TypewriterLayout::Free,
+        TypewriterLayout::Carriage,
+        TypewriterLayout::Contour,
+    ] {
+        for font in [
+            TypewriterFont::Typewriter,
+            TypewriterFont::Mono,
+            TypewriterFont::Pixel,
+        ] {
+            let cfg = TypewriterConfig {
+                layout,
+                font,
+                size: 8,
+                ..TypewriterConfig::default()
+            };
+            let first = typewriter::typewriter(&image, &cfg, 42);
+            let second = typewriter::typewriter(&image, &cfg, 42);
+            assert_eq!(first, second, "{layout:?}/{font:?} must be deterministic");
+            assert_eq!(first.dimensions(), image.dimensions());
+        }
+    }
+}
+
+#[test]
+fn typewriter_reconstructs_dark_and_bright_regions() {
+    // Top half is white (should remain mostly clean paper in Classic mode);
+    // bottom half is dark (should receive dense ink strokes).
+    let split = RgbImage::from_fn(96, 96, |_, y| {
+        if y < 48 {
+            image::Rgb([250, 250, 250])
+        } else {
+            image::Rgb([15, 15, 15])
+        }
+    });
+
+    let cfg = TypewriterConfig {
+        layout: TypewriterLayout::Free,
+        text_mode: TypewriterTextMode::Phrase,
+        chars: "TYPEWRITER ART ".to_string(),
+        size: 12,
+        density: 1.2,
+        color_mode: TypewriterColorMode::Classic,
+        ..TypewriterConfig::default()
+    };
+
+    let out = typewriter::typewriter(&split, &cfg, 7);
+    let avg_luma = |y0: u32, y1: u32| -> f64 {
+        let mut sum = 0u64;
+        let mut cnt = 0u64;
+        for y in y0..y1 {
+            for x in 8..88 {
+                let p = pixel_at(&out, x, y);
+                sum += (p[0] as u64 + p[1] as u64 + p[2] as u64) / 3;
+                cnt += 1;
+            }
+        }
+        sum as f64 / cnt as f64
+    };
+
+    assert!(
+        avg_luma(8, 40) > avg_luma(56, 88) + 25.0,
+        "classic typewriter must put denser dark ink on dark areas than bright areas"
+    );
+
+    // Inverted dark-canvas mode should put brighter ink on the bright half.
+    let dark_cfg = TypewriterConfig {
+        color_mode: TypewriterColorMode::PhotoDark,
+        ..cfg
+    };
+    let out_dark = typewriter::typewriter(&split, &dark_cfg, 7);
+    let avg_dark_luma = |y0: u32, y1: u32| -> f64 {
+        let mut sum = 0u64;
+        let mut cnt = 0u64;
+        for y in y0..y1 {
+            for x in 8..88 {
+                let p = pixel_at(&out_dark, x, y);
+                sum += (p[0] as u64 + p[1] as u64 + p[2] as u64) / 3;
+                cnt += 1;
+            }
+        }
+        sum as f64 / cnt as f64
+    };
+    assert!(
+        avg_dark_luma(8, 40) > avg_dark_luma(56, 88) + 20.0,
+        "dark photo mode must illuminate bright areas more than dark shadows"
+    );
+}
+
+#[test]
+fn typewriter_schema_and_pipeline_integration() {
+    let mut state = StudioState::default_state();
+    assert!(!state.is_enabled("typewriter"));
+    assert!(EngineParams::from_state(&state).typewriter.is_none());
+
+    state.set_enabled("pixelate", false);
+    state.set_enabled("typewriter", true);
+    state.set("typewriter_layout", Value::Text("carriage".into()));
+    state.set("typewriter_text_mode", Value::Text("phrase".into()));
+    state.set("typewriter_chars", Value::Text("WAKE UP NEO".into()));
+    state.set("typewriter_size", Value::Int(10));
+
+    let params = EngineParams::from_state(&state);
+    let cfg = params.typewriter.expect("typewriter must be active");
+    assert_eq!(cfg.layout, TypewriterLayout::Carriage);
+    assert_eq!(cfg.text_mode, TypewriterTextMode::Phrase);
+    assert_eq!(cfg.chars, "WAKE UP NEO");
+    assert_eq!(cfg.size, 10);
+
+    let preset = serde_json::json!({
+        "typewriter_layout": "contour",
+        "typewriter_color_mode": "photo_paper",
+        "typewriter_chars": "CYBER"
+    });
+    let from_preset = params::state_from_preset(&preset);
+    assert!(from_preset.is_enabled("typewriter"));
 
     let out = cyberpunk_engine::process_state(&sample(), &state);
     assert_eq!(out.dimensions(), (32, 24));

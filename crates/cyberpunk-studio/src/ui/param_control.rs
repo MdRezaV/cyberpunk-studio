@@ -29,6 +29,18 @@ fn choice_label(choice: &str) -> &str {
         "voronoi" => "Voronoi Cells",
         "blocks" => "Adaptive Blocks",
         "diamond" => "Diamond Voronoi",
+        "free" => "Free Scatter",
+        "carriage" => "Typewriter Carriage",
+        "contour" => "Edge & Flow",
+        "typewriter" => "Classic Typewriter",
+        "mono" => "Clean Mono",
+        "pixel" => "Geist Pixel",
+        "density" => "Tone Match",
+        "phrase" => "Type Phrase",
+        "classic" => "Classic Ink",
+        "photo_paper" => "Photo Color (Paper)",
+        "photo_dark" => "Photo Color (Dark)",
+        "inverted" => "Inverted Ink",
         other => other,
     }
 }
@@ -69,12 +81,12 @@ impl ParamRow {
                 let ctrl = cx.new(|_cx| EnumControl::new(spec_clone, model_clone));
                 ParamWidget::Enum(ctrl)
             }
-            ParamKind::Hex | ParamKind::Colors => {
+            ParamKind::Hex | ParamKind::Colors | ParamKind::Text => {
                 let placeholder = if spec.placeholder.is_empty() {
-                    if spec.kind == ParamKind::Hex {
-                        "#ff00ff".to_string()
-                    } else {
-                        "ff00ff,00ff00".to_string()
+                    match spec.kind {
+                        ParamKind::Hex => "#ff00ff".to_string(),
+                        ParamKind::Colors => "ff00ff,00ff00".to_string(),
+                        _ => String::new(),
                     }
                 } else {
                     spec.placeholder.clone()
@@ -116,6 +128,11 @@ impl ParamRow {
                                         Value::Text(trimmed.to_string())
                                     };
                                     model_clone.update(cx, |m, cx| m.set_value(&key, val, cx));
+                                }
+                                ParamKind::Text => {
+                                    model_clone.update(cx, |m, cx| {
+                                        m.set_value(&key, Value::Text(text.clone()), cx)
+                                    });
                                 }
                                 _ => {}
                             }
@@ -197,7 +214,9 @@ impl ParamRow {
                 .into_any_element()
             }
             ParamWidget::Text(input, _) => {
-                if self.spec.kind == ParamKind::Hex {
+                if self.spec.kind == ParamKind::Text {
+                    input.clone().into_any_element()
+                } else if self.spec.kind == ParamKind::Hex {
                     let hex_color = value
                         .as_text()
                         .and_then(parse_hex)

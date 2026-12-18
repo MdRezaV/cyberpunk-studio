@@ -3,7 +3,12 @@
 use crate::effects::{
     color, geometry, glow, halftone,
     irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
-    noise, pixel_sort, Rgb,
+    noise, pixel_sort,
+    typewriter::{
+        self, TypewriterColorMode, TypewriterConfig, TypewriterFont, TypewriterLayout,
+        TypewriterTextMode, DEFAULT_INK_COLOR, DEFAULT_PAPER_COLOR, DEFAULT_TYPEWRITER_CHARS,
+    },
+    Rgb,
 };
 use crate::params::{parse_palette, parse_hex, StudioState, Value};
 use crate::quantize::{quantize_image, Dither, QuantMethod};
@@ -15,6 +20,7 @@ pub struct EngineParams {
     pub posterize: Option<u8>,
     pub pixel_size: u32,
     pub irregular_pixels: Option<IrregularPixelsConfig>,
+    pub typewriter: Option<TypewriterConfig>,
     /// Whether the quantization stage runs at all.
     pub quantize_enabled: bool,
     pub colors: usize,
@@ -133,6 +139,45 @@ impl EngineParams {
             None
         };
 
+        let typewriter = if enabled("typewriter") {
+            let chars = match state.effective("typewriter_chars") {
+                Some(Value::Text(t)) if !t.is_empty() => t.clone(),
+                _ => DEFAULT_TYPEWRITER_CHARS.to_string(),
+            };
+            let ink_color = value_text(state, "typewriter_ink")
+                .and_then(|t| parse_hex(&t))
+                .unwrap_or(DEFAULT_INK_COLOR);
+            let paper_color = value_text(state, "typewriter_paper")
+                .and_then(|t| parse_hex(&t))
+                .unwrap_or(DEFAULT_PAPER_COLOR);
+            Some(TypewriterConfig {
+                layout: TypewriterLayout::parse(
+                    &value_text(state, "typewriter_layout").unwrap_or_default(),
+                ),
+                font: TypewriterFont::parse(
+                    &value_text(state, "typewriter_font").unwrap_or_default(),
+                ),
+                text_mode: TypewriterTextMode::parse(
+                    &value_text(state, "typewriter_text_mode").unwrap_or_default(),
+                ),
+                chars,
+                size: value_i64(state, "typewriter_size", 16).clamp(6, 128) as u32,
+                density: value_f64(state, "typewriter_density", 1.0).clamp(0.1, 2.5) as f32,
+                color_mode: TypewriterColorMode::parse(
+                    &value_text(state, "typewriter_color_mode").unwrap_or_default(),
+                ),
+                overstrike: value_f64(state, "typewriter_overstrike", 0.55).clamp(0.0, 1.0) as f32,
+                jitter: value_f64(state, "typewriter_jitter", 0.75).clamp(0.0, 1.0) as f32,
+                tilt: value_f64(state, "typewriter_tilt", 4.0).clamp(0.0, 45.0) as f32,
+                ink_wear: value_f64(state, "typewriter_ink_wear", 0.25).clamp(0.0, 1.0) as f32,
+                ink_color,
+                paper_color,
+                seed: value_i64(state, "typewriter_seed", 1).clamp(1, 1000) as u32,
+            })
+        } else {
+            None
+        };
+
         EngineParams {
             saturation: value_f64(state, "saturation", 1.0).clamp(0.0, 5.0) as f32,
             posterize: if enabled("posterize") {
@@ -145,6 +190,7 @@ impl EngineParams {
             },
             pixel_size: value_i64(state, "pixel_size", 10).clamp(1, 256) as u32,
             irregular_pixels,
+            typewriter,
             quantize_enabled: enabled("quantize"),
             colors: value_i64(state, "colors", 25).clamp(2, 256) as usize,
             dither: Dither::parse(&value_text(state, "dither").unwrap_or_default()),
@@ -207,6 +253,9 @@ pub fn process(image: &image::RgbImage, params: &EngineParams, seed: u64) -> ima
             params.palette.as_deref(),
             params.quant_method,
         );
+    }
+    if let Some(config) = &params.typewriter {
+        img = typewriter::typewriter(&img, config, seed ^ 0x5459_5045);
     }
 
     if params.chromatic != 0 {

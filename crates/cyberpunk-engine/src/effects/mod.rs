@@ -10,6 +10,7 @@ pub mod halftone;
 pub mod irregular_pixels;
 pub mod noise;
 pub mod pixel_sort;
+pub mod typewriter;
 
 /// An RGB triplet.
 pub type Rgb = [u8; 3];
