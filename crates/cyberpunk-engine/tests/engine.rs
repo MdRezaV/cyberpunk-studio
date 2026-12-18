@@ -425,23 +425,30 @@ fn irregular_pixels_supports_all_modes_deterministically() {
     for mode in [
         IrregularMode::Voronoi,
         IrregularMode::Blocks,
+        IrregularMode::Triangles,
+        IrregularMode::Hexagons,
         IrregularMode::Diamond,
+        IrregularMode::Crystals,
+        IrregularMode::Circles,
     ] {
-        let cfg = IrregularPixelsConfig {
-            mode,
-            min_size: 2,
-            max_size: 12,
-            detail: 0.7,
-            jitter: 0.8,
-            randomness: 0.2,
-            outline: 0.0,
-            seed: 3,
-        };
-        let first = irregular_pixels::irregular_pixels(&image, &cfg, 99);
-        let second = irregular_pixels::irregular_pixels(&image, &cfg, 99);
-        assert_eq!(first, second, "{mode:?} must be deterministic");
-        assert_eq!(first.dimensions(), image.dimensions());
-        assert_ne!(first, image, "{mode:?} should pixelate the gradient");
+        for min_size in [1, 3] {
+            let cfg = IrregularPixelsConfig {
+                mode,
+                min_size,
+                max_size: 12,
+                detail: 0.7,
+                jitter: 0.8,
+                randomness: 0.2,
+                outline: 0.0,
+                seed: 3,
+                ..IrregularPixelsConfig::default()
+            };
+            let first = irregular_pixels::irregular_pixels(&image, &cfg, 99);
+            let second = irregular_pixels::irregular_pixels(&image, &cfg, 99);
+            assert_eq!(first, second, "{mode:?} (min={min_size}) must be deterministic");
+            assert_eq!(first.dimensions(), image.dimensions());
+            assert_ne!(first, image, "{mode:?} should pixelate the gradient");
+        }
     }
 }
 
@@ -451,7 +458,10 @@ fn irregular_pixels_preserves_flat_images_and_adapts_to_detail() {
     for mode in [
         IrregularMode::Voronoi,
         IrregularMode::Blocks,
+        IrregularMode::Triangles,
+        IrregularMode::Hexagons,
         IrregularMode::Diamond,
+        IrregularMode::Crystals,
     ] {
         let cfg = IrregularPixelsConfig {
             mode,
@@ -473,13 +483,14 @@ fn irregular_pixels_preserves_flat_images_and_adapts_to_detail() {
 
     let adaptive = IrregularPixelsConfig {
         mode: IrregularMode::Voronoi,
-        min_size: 4,
+        min_size: 1,
         max_size: 32,
         detail: 0.9,
         jitter: 0.7,
         randomness: 0.0,
         outline: 0.0,
         seed: 1,
+        ..IrregularPixelsConfig::default()
     };
     let coarse = IrregularPixelsConfig {
         detail: 0.0,
@@ -514,13 +525,14 @@ fn irregular_pixels_outline_and_seed_affect_output() {
     let image = sample();
     let base = IrregularPixelsConfig {
         mode: IrregularMode::Blocks,
-        min_size: 2,
+        min_size: 1,
         max_size: 12,
         detail: 0.7,
         jitter: 0.8,
         randomness: 0.3,
         outline: 0.0,
         seed: 1,
+        ..IrregularPixelsConfig::default()
     };
     let other_seed = IrregularPixelsConfig { seed: 2, ..base.clone() };
     let with_outline = IrregularPixelsConfig { outline: 0.6, ..base.clone() };
@@ -541,14 +553,14 @@ fn irregular_pixels_schema_and_pipeline_integration() {
 
     state.set_enabled("pixelate", false);
     state.set_enabled("irregular_pixels", true);
-    state.set("irregular_mode", Value::Text("diamond".into()));
-    state.set("irregular_min_size", Value::Int(3));
+    state.set("irregular_mode", Value::Text("hexagons".into()));
+    state.set("irregular_min_size", Value::Int(1));
     state.set("irregular_max_size", Value::Int(16));
 
     let params = EngineParams::from_state(&state);
     let cfg = params.irregular_pixels.expect("irregular_pixels must be active");
-    assert_eq!(cfg.mode, IrregularMode::Diamond);
-    assert_eq!(cfg.min_size, 3);
+    assert_eq!(cfg.mode, IrregularMode::Hexagons);
+    assert_eq!(cfg.min_size, 1);
     assert_eq!(cfg.max_size, 16);
 
     let preset = serde_json::json!({

@@ -443,26 +443,35 @@ pub fn param_groups() -> Vec<EffectGroup> {
         group(
             "irregular_pixels",
             "Irregular Pixels",
-            "Non-grid mosaic with adaptive pixel sizes - smaller pixels on fine details, larger pixels on broad areas.",
+            "Non-grid mosaic with adaptive pixel sizes - down to 1 px on fine details and large cells on broad areas.",
             "irregular_pixels",
             "violet",
             false,
             vec![
-                ParamSpec::new("irregular_mode", "Mode", ParamKind::Enum, "irregular_pixels")
-                    .choices(&["voronoi", "blocks", "diamond"])
+                ParamSpec::new("irregular_mode", "Shape Mode", ParamKind::Enum, "irregular_pixels")
+                    .choices(&[
+                        "voronoi",
+                        "blocks",
+                        "triangles",
+                        "hexagons",
+                        "diamond",
+                        "crystals",
+                        "circles",
+                    ])
                     .default("voronoi")
                     .neutral("voronoi")
                     .desc(
-                        "Cell shape: voronoi for organic gridless polygons, blocks for off-grid \
-                         adaptive rectangles, or diamond for angled Manhattan cells.",
+                        "Cell geometry: voronoi polygons, off-grid blocks, adaptive triangles, \
+                         multi-scale hexagons, diamond facets, rotated crystal shards, or packed \
+                         bubble circles.",
                     )
                     .target("irregular_pixels(img, config, seed)"),
                 ParamSpec::new("irregular_min_size", "Min Size", ParamKind::Int, "irregular_pixels")
-                    .range(2.0, 64.0, 1.0)
+                    .range(1.0, 64.0, 1.0)
                     .unit("px")
                     .default(4)
                     .neutral(4)
-                    .desc("Smallest pixel size used in detailed regions.")
+                    .desc("Smallest pixel size used in detailed regions (down to 1 px).")
                     .target("irregular_pixels(img, config, seed)"),
                 ParamSpec::new("irregular_max_size", "Max Size", ParamKind::Int, "irregular_pixels")
                     .range(4.0, 256.0, 1.0)
@@ -507,6 +516,31 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .neutral(0.0)
                     .advanced()
                     .desc("Darkens the seams between irregular pixel cells.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_angle", "Shape Angle", ParamKind::Float, "irregular_pixels")
+                    .range(0.0, 180.0, 1.0)
+                    .unit("°")
+                    .default(25.0)
+                    .neutral(25.0)
+                    .advanced()
+                    .desc("Orientation angle for Crystal Shards and Adaptive Hexagons.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_stretch", "Elongation", ParamKind::Float, "irregular_pixels")
+                    .range(1.0, 4.0, 0.05)
+                    .decimals(2)
+                    .default(2.2)
+                    .neutral(2.2)
+                    .advanced()
+                    .desc("Aspect stretch for Crystal Shards.")
+                    .target("irregular_pixels(img, config, seed)"),
+                ParamSpec::new("irregular_edge_boost", "Edge Crispness", ParamKind::Float, "irregular_pixels")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.5)
+                    .neutral(0.5)
+                    .advanced()
+                    .desc("Extra subdivision sensitivity along sharp contrast edges.")
                     .target("irregular_pixels(img, config, seed)"),
                 ParamSpec::new("irregular_seed", "Layout Seed", ParamKind::Int, "irregular_pixels")
                     .range(1.0, 100.0, 1.0)

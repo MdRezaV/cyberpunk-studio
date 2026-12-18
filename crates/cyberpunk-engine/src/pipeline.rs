@@ -130,12 +130,15 @@ impl EngineParams {
                 mode: IrregularMode::parse(
                     &value_text(state, "irregular_mode").unwrap_or_default(),
                 ),
-                min_size: value_i64(state, "irregular_min_size", 4).clamp(2, 256) as u32,
+                min_size: value_i64(state, "irregular_min_size", 4).clamp(1, 256) as u32,
                 max_size: value_i64(state, "irregular_max_size", 48).clamp(4, 512) as u32,
                 detail: value_f64(state, "irregular_detail", 0.65).clamp(0.0, 1.0) as f32,
                 jitter: value_f64(state, "irregular_jitter", 0.75).clamp(0.0, 1.0) as f32,
                 randomness: value_f64(state, "irregular_randomness", 0.25).clamp(0.0, 1.0) as f32,
                 outline: value_f64(state, "irregular_outline", 0.0).clamp(0.0, 1.0) as f32,
+                angle: value_f64(state, "irregular_angle", 25.0).clamp(0.0, 360.0) as f32,
+                stretch: value_f64(state, "irregular_stretch", 2.2).clamp(1.0, 4.0) as f32,
+                edge_boost: value_f64(state, "irregular_edge_boost", 0.5).clamp(0.0, 1.0) as f32,
                 seed: value_i64(state, "irregular_seed", 1).clamp(1, 1000) as u32,
             })
         } else {
