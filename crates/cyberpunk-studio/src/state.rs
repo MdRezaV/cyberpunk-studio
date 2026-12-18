@@ -275,6 +275,17 @@ impl StudioModel {
         cx.notify();
     }
 
+    pub fn clear_all(&mut self, cx: &mut Context<Self>) {
+        self.push_history(None);
+        for group in &self.schema.groups {
+            self.state.enabled.insert(group.id.clone(), false);
+        }
+        self.status = "All effects cleared".into();
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         let Some(prev) = self.past.pop() else {
             return;

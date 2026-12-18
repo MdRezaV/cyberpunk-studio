@@ -902,3 +902,14 @@ fn color_theme_schema_and_pipeline_integration() {
     let from_preset = params::state_from_preset(&preset);
     assert!(from_preset.is_enabled("color_theme"));
 }
+
+#[test]
+fn disabling_all_groups_leaves_the_image_untouched() {
+    let image = sample();
+    let mut state = StudioState::default_state();
+    for group in params::param_groups() {
+        state.set_enabled(&group.id, false);
+    }
+    let out = cyberpunk_engine::process_state(&image, &state);
+    assert_eq!(out, image);
+}

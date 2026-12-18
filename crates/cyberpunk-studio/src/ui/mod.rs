@@ -10,8 +10,9 @@ pub mod text_input;
 pub mod toolbar;
 
 use crate::actions::{
-    CloseDialog, ExportImage, OpenImage, Redo, ResetAll, SavePreset, ToggleFocus, ToggleWipe,
-    Undo, ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    ClearAll, CloseDialog, ExportImage, OpenImage, Redo, ResetAll, SavePreset, ToggleFocus,
+    ToggleWipe, Undo, ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit,
+    ZoomIn, ZoomOut,
 };
 use crate::state::{create_studio_model, is_supported_image_path, save_window_size, StudioModel};
 use crate::theme;
@@ -195,6 +196,9 @@ impl Render for StudioView {
             }))
             .on_action(cx.listener(|this, _: &ResetAll, _w, cx| {
                 this.model.update(cx, |m, cx| m.reset_all(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ClearAll, _w, cx| {
+                this.model.update(cx, |m, cx| m.clear_all(cx));
             }))
             .on_action(cx.listener(|this, _: &ToggleWipe, _w, cx| {
                 this.model.update(cx, |m, cx| {

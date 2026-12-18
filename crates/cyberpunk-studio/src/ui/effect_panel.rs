@@ -1,6 +1,6 @@
 //! The effect stack: every effect group generated from the engine's schema.
 
-use crate::actions::ResetAll;
+use crate::actions::{ClearAll, ResetAll};
 use crate::state::StudioModel;
 use crate::theme;
 use crate::ui::param_control::{render_switch, ParamRow};
@@ -82,7 +82,7 @@ impl Render for EffectPanel {
                     .flex_shrink_0()
                     .items_center()
                     .justify_between()
-                    .px(px(12.0))
+                    .px(px(10.0))
                     .bg(theme::surface())
                     .border_b_2()
                     .border_color(theme::border())
@@ -90,42 +90,76 @@ impl Render for EffectPanel {
                         div()
                             .flex()
                             .items_baseline()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
+                            .min_w_0()
                             .child(
                                 div()
                                     .text_size(px(12.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::fg())
+                                    .whitespace_nowrap()
                                     .child("EFFECT STACK"),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(theme::secondary())
+                                    .whitespace_nowrap()
                                     .child(format!("{active_count}/{total_groups}")),
                             ),
                     )
                     .child(
                         div()
-                            .id("reset-all-btn")
-                            .px(px(8.0))
-                            .py(px(4.0))
-                            .bg(theme::bg())
-                            .border_2()
-                            .border_color(theme::border())
-                            .shadow(theme::pixel_shadow_sm())
-                            .text_size(px(10.0))
-                            .text_color(theme::muted_fg())
-                            .cursor_pointer()
-                            .hover(|s| {
-                                s.bg(theme::accent())
-                                    .border_color(theme::primary())
-                                    .text_color(theme::fg())
-                            })
-                            .on_click(|_ev, window, cx| {
-                                window.dispatch_action(Box::new(ResetAll), cx);
-                            })
-                            .child("RESET ALL"),
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .id("clear-all-btn")
+                                    .px(px(6.0))
+                                    .py(px(4.0))
+                                    .bg(theme::bg())
+                                    .border_2()
+                                    .border_color(theme::border())
+                                    .shadow(theme::pixel_shadow_sm())
+                                    .text_size(px(10.0))
+                                    .text_color(theme::muted_fg())
+                                    .whitespace_nowrap()
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(theme::accent())
+                                            .border_color(theme::destructive())
+                                            .text_color(theme::fg())
+                                    })
+                                    .on_click(|_ev, window, cx| {
+                                        window.dispatch_action(Box::new(ClearAll), cx);
+                                    })
+                                    .child("CLEAR ALL"),
+                            )
+                            .child(
+                                div()
+                                    .id("reset-all-btn")
+                                    .px(px(6.0))
+                                    .py(px(4.0))
+                                    .bg(theme::bg())
+                                    .border_2()
+                                    .border_color(theme::border())
+                                    .shadow(theme::pixel_shadow_sm())
+                                    .text_size(px(10.0))
+                                    .text_color(theme::muted_fg())
+                                    .whitespace_nowrap()
+                                    .cursor_pointer()
+                                    .hover(|s| {
+                                        s.bg(theme::accent())
+                                            .border_color(theme::primary())
+                                            .text_color(theme::fg())
+                                    })
+                                    .on_click(|_ev, window, cx| {
+                                        window.dispatch_action(Box::new(ResetAll), cx);
+                                    })
+                                    .child("RESET ALL"),
+                            ),
                     ),
             )
             // Scrollable stack

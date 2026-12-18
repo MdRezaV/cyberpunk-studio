@@ -11,6 +11,7 @@ actions!(
         Undo,
         Redo,
         ResetAll,
+        ClearAll,
         ToggleWipe,
         ViewOriginal,
         ViewProcessed,
