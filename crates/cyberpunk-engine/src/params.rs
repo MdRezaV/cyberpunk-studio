@@ -534,16 +534,28 @@ pub fn param_groups() -> Vec<EffectGroup> {
             "pixelate",
             "violet",
             true,
-            vec![ParamSpec::new("pixel_size", "Pixel Size", ParamKind::Int, "pixelate")
-                .range(1.0, 64.0, 1.0)
-                .unit("px")
-                .default(10)
-                .neutral(1)
-                .desc(
-                    "Edge length of one square pixel block. 1 px leaves the image untouched, \
-                     larger values give chunkier mosaics.",
-                )
-                .target("apply_pixelation_effect(img, pixel_size)")],
+            vec![
+                ParamSpec::new("pixel_size", "Pixel Size", ParamKind::Int, "pixelate")
+                    .range(1.0, 64.0, 1.0)
+                    .unit("px")
+                    .default(10)
+                    .neutral(1)
+                    .desc(
+                        "Edge length of one square pixel block. 1 px leaves the image untouched, \
+                         larger values give chunkier mosaics.",
+                    )
+                    .target("apply_pixelation_effect(img, pixel_size)"),
+                ParamSpec::new("pixelize_method", "Method", ParamKind::Enum, "pixelate")
+                    .choices(&["nearest", "average", "mode", "kmeans", "edge_aware"])
+                    .default("nearest")
+                    .neutral("nearest")
+                    .advanced()
+                    .desc(
+                        "Downsampling algorithm: nearest, average box, mode (majority), \
+                         Oklab k-means, or edge-aware.",
+                    )
+                    .target("smart_pixelate(img, pixel_size, method)"),
+            ],
         ),
         group(
             "irregular_pixels",
@@ -804,15 +816,39 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .desc("How many colors the image is reduced to (2 - 256).")
                     .target("quantize_image_colors(img, colors, dither, palette)"),
                 ParamSpec::new("dither", "Dithering", ParamKind::Enum, "quantize")
-                    .choices(&["none", "floydsteinberg", "ordered"])
+                    .choices(&[
+                        "none",
+                        "floydsteinberg",
+                        "ordered",
+                        "bayer2",
+                        "bayer4",
+                        "atkinson",
+                        "stucki",
+                        "jarvis_judice_ninke",
+                        "blue_noise",
+                    ])
                     .default("floydsteinberg")
                     .neutral("none")
                     .desc(
-                        "How the extra colors are faked. none keeps hard color edges, \
-                         floydsteinberg diffuses the error between neighbouring pixels, \
-                         ordered uses a Bayer matrix.",
+                        "How extra colors are simulated: error diffusion (Floyd-Steinberg, \
+                         Atkinson, Stucki, JJN), ordered Bayer (2x2/4x4/8x8), or blue noise.",
                     )
                     .target("quantize_image_colors(img, colors, dither, palette)"),
+                ParamSpec::new("dither_strength", "Dither Strength", ParamKind::Float, "quantize")
+                    .range(0.0, 2.0, 0.05)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Scales dithering intensity (0 = off, 1 = normal, 2 = strong).")
+                    .target("quantize_image_ex(img, ..., dither_strength)"),
+                ParamSpec::new("quant_metric", "Color Space", ParamKind::Enum, "quantize")
+                    .choices(&["redmean", "oklab", "rgb"])
+                    .default("redmean")
+                    .neutral("redmean")
+                    .advanced()
+                    .desc("Distance metric for matching colors: redmean, perceptual Oklab, or RGB.")
+                    .target("quantize_image_ex(img, ..., metric)"),
                 ParamSpec::new("quant_method", "Method", ParamKind::Enum, "quantize")
                     .choices(&["smart_most_used", "most_used", "auto", "median", "octree"])
                     .default("smart_most_used")
@@ -1288,6 +1324,83 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .target("ansi_art(img, bg_color)"),
             ],
         ),
+        group(
+            "auto_outline",
+            "Auto Outline",
+            "Adds a crisp alpha-aware pixel outline around opaque sprite regions.",
+            "auto_outline",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("outline_color", "Outline Color", ParamKind::Hex, "auto_outline")
+                    .default("#000000")
+                    .neutral("#000000")
+                    .placeholder("#000000")
+                    .desc("Hex color for the generated pixel outline.")
+                    .target("auto_outline(img, color, mode, threshold)"),
+                ParamSpec::new("outline_mode", "Mode", ParamKind::Enum, "auto_outline")
+                    .choices(&["four_way", "eight_way", "inner_four", "inner_eight"])
+                    .default("four_way")
+                    .neutral("four_way")
+                    .desc("4-way or 8-way outer outline, or inner border stroke.")
+                    .target("auto_outline(img, color, mode, threshold)"),
+                ParamSpec::new(
+                    "outline_alpha_threshold",
+                    "Alpha Cutoff",
+                    ParamKind::Int,
+                    "auto_outline",
+                )
+                .range(0.0, 254.0, 1.0)
+                .default(128)
+                .neutral(128)
+                .advanced()
+                .desc("Pixels with alpha above this value are treated as solid.")
+                .target("auto_outline(img, color, mode, threshold)"),
+            ],
+        ),
+        group(
+            "pixel_cleanup",
+            "Pixel Cleanup",
+            "Removes stray orphan pixels and semi-transparent alpha fringes.",
+            "pixel_cleanup",
+            "teal",
+            false,
+            vec![
+                ParamSpec::new(
+                    "cleanup_orphans",
+                    "Remove Orphans",
+                    ParamKind::Bool,
+                    "pixel_cleanup",
+                )
+                .default(true)
+                .neutral(false)
+                .desc("Deletes isolated opaque pixels that have no 4-neighbors.")
+                .target("cleanup_orphans(img, threshold)"),
+                ParamSpec::new("defringe_enabled", "De-fringe Alpha", ParamKind::Bool, "pixel_cleanup")
+                    .default(false)
+                    .neutral(false)
+                    .desc("Snaps semi-transparent edges and removes background halo pixels.")
+                    .target("defringe_alpha(img, bg, threshold)"),
+                ParamSpec::new("defringe_color", "Fringe Color", ParamKind::Hex, "pixel_cleanup")
+                    .default("#000000")
+                    .neutral("#000000")
+                    .advanced()
+                    .desc("Background color to strip from semi-transparent edge pixels.")
+                    .target("defringe_alpha(img, bg, threshold)"),
+                ParamSpec::new(
+                    "defringe_threshold",
+                    "Fringe Tolerance",
+                    ParamKind::Int,
+                    "pixel_cleanup",
+                )
+                .range(0.0, 200.0, 1.0)
+                .default(40)
+                .neutral(40)
+                .advanced()
+                .desc("Color distance threshold for stripping fringe pixels.")
+                .target("defringe_alpha(img, bg, threshold)"),
+            ],
+        ),
     ]
 }
 
@@ -1336,6 +1449,8 @@ pub const DEFAULT_PIPELINE_ORDER: &[&str] = &[
     "pixelsort",
     "color_theme",
     "gradient",
+    "pixel_cleanup",
+    "auto_outline",
 ];
 
 impl StudioState {

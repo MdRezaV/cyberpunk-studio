@@ -1030,6 +1030,7 @@ dependencies = [
 name = "cyberpunk-engine"
 version = "1.0.0"
 dependencies = [
+ "flate2",
  "image",
  "rand 0.8.8",
  "rand_chacha 0.3.1",

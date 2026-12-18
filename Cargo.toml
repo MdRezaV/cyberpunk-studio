@@ -17,6 +17,7 @@ rand = "0.8"
 rand_chacha = "0.3"
 thiserror = "2"
 kamadak-exif = "0.6"
+flate2 = "1"
 
 # Keep image processing blazing fast even in `cargo run` dev builds.
 [profile.dev.package.cyberpunk-engine]

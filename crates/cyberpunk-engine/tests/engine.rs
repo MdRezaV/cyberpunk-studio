@@ -930,7 +930,7 @@ fn new_effects_and_pipeline_features_work() {
     use cyberpunk_engine::{histogram, PipelineCache};
 
     let src = sample();
-    assert_eq!(params::param_groups().len(), 25);
+    assert_eq!(params::param_groups().len(), 27);
 
     // Transform: rotate90 swaps dimensions, crop shrinks dimensions
     let rot = transform(

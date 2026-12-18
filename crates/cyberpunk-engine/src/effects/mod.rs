@@ -15,6 +15,7 @@ pub mod glow;
 pub mod halftone;
 pub mod irregular_pixels;
 pub mod noise;
+pub mod pixel_art;
 pub mod pixel_sort;
 pub mod typewriter;
 
