@@ -4,6 +4,7 @@ use image::RgbImage;
 use rayon::prelude::*;
 
 pub mod color;
+pub mod color_theme;
 pub mod geometry;
 pub mod glow;
 pub mod halftone;

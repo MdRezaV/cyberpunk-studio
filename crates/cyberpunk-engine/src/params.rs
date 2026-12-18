@@ -289,6 +289,124 @@ pub fn param_groups() -> Vec<EffectGroup> {
                 .target("adjust_image_saturation(img, saturation)")],
         ),
         group(
+            "color_theme",
+            "Color Theme",
+            "Locks every pixel to a predefined or custom theme palette, with optional brightness shades.",
+            "color_theme",
+            "teal",
+            false,
+            vec![
+                ParamSpec::new("theme_preset", "Theme", ParamKind::Enum, "color_theme")
+                    .choices(&[
+                        "nord",
+                        "dracula",
+                        "mocha",
+                        "cyberpunk",
+                        "tokyo_night",
+                        "catppuccin",
+                        "gruvbox",
+                        "solarized",
+                        "synthwave",
+                        "gameboy",
+                        "cga",
+                        "custom",
+                    ])
+                    .default("nord")
+                    .neutral("nord")
+                    .desc("Predefined color theme palette, or Custom Colors to use your own list.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_custom_colors", "Custom Colors", ParamKind::Colors, "color_theme")
+                    .default("2e3440,3b4252,4c566a,d8dee9,88c0d0,81a1c1,bf616a,ebcb8b,a3be8c,b48ead")
+                    .neutral("2e3440,3b4252,4c566a,d8dee9,88c0d0,81a1c1,bf616a,ebcb8b,a3be8c,b48ead")
+                    .placeholder("2e3440,88c0d0,bf616a,ebcb8b")
+                    .desc("Comma-separated hex colors used when Theme is set to Custom Colors.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_allow_shades", "Allow Brightness Shades", ParamKind::Bool, "color_theme")
+                    .default(false)
+                    .neutral(false)
+                    .desc(
+                        "Off uses strictly the exact theme colors; On allows lighter and darker \
+                         shades of the matched theme colors.",
+                    )
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_shade_strength", "Shade Range", ParamKind::Float, "color_theme")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.65)
+                    .neutral(0.65)
+                    .desc("How strongly matched theme colors shift lighter or darker when shades are allowed.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_brightness", "Brightness", ParamKind::Float, "color_theme")
+                    .range(-1.0, 1.0, 0.02)
+                    .decimals(2)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .desc("Shifts image brightness before and during theme color mapping.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_contrast", "Contrast", ParamKind::Float, "color_theme")
+                    .range(0.2, 2.5, 0.02)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(1.0)
+                    .desc("Adjusts contrast before mapping onto the theme colors.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_match_mode", "Color Matching", ParamKind::Enum, "color_theme")
+                    .choices(&["perceptual", "luma_priority", "hue_priority", "rgb"])
+                    .default("perceptual")
+                    .neutral("perceptual")
+                    .desc("How source colors are matched to the theme: Lab perceptual, luma-weighted, hue-weighted, or RGB.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_dither", "Dithering", ParamKind::Enum, "color_theme")
+                    .choices(&["none", "ordered", "floydsteinberg"])
+                    .default("none")
+                    .neutral("none")
+                    .desc("Optional dithering strictly within the selected theme colors.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_saturation", "Theme Vibrance", ParamKind::Float, "color_theme")
+                    .range(0.0, 2.5, 0.02)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(1.0)
+                    .advanced()
+                    .desc("Boosts or tames input saturation so more colorful theme accents get picked.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_hue_bias", "Accent Bias", ParamKind::Float, "color_theme")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(0.25)
+                    .neutral(0.25)
+                    .advanced()
+                    .desc("Prefers colorful theme accents over neutral grays for saturated pixels.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_gamma", "Midtone Gamma", ParamKind::Float, "color_theme")
+                    .range(0.3, 2.5, 0.02)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(1.0)
+                    .advanced()
+                    .desc("Adjusts midtone brightness curve (>1 brightens midtones, <1 darkens).")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_shade_steps", "Shade Steps", ParamKind::Int, "color_theme")
+                    .range(0.0, 16.0, 1.0)
+                    .default(0)
+                    .neutral(0)
+                    .advanced()
+                    .desc("When shades are allowed: 0 is smooth, 2-16 quantizes shades into discrete bands.")
+                    .target("color_theme(img, config)"),
+                ParamSpec::new("theme_mix", "Effect Mix", ParamKind::Float, "color_theme")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .unit("%")
+                    .default(1.0)
+                    .neutral(1.0)
+                    .advanced()
+                    .desc("Blends between original image and the theme-locked output (1.00 = 100% theme).")
+                    .target("color_theme(img, config)"),
+            ],
+        ),
+        group(
             "posterize",
             "Posterize",
             "Reduces the color depth per channel for a retro print look.",
@@ -1090,6 +1208,7 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
             if matches!(
                 key.as_str(),
                 "color"
+                    | "color_theme"
                     | "posterize"
                     | "pixelate"
                     | "irregular_pixels"
@@ -1181,6 +1300,7 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                 if matches!(
                     spec.group.as_str(),
                     "posterize"
+                        | "color_theme"
                         | "irregular_pixels"
                         | "typewriter"
                         | "neon"

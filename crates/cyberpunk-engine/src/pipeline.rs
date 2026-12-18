@@ -1,7 +1,9 @@
 //! The processing pipeline: the fixed order in which the effects run.
 
 use crate::effects::{
-    color, geometry, glow, halftone,
+    color,
+    color_theme::{self, ColorThemeConfig, ThemeDither, ThemeMatchMode, ThemePreset},
+    geometry, glow, halftone,
     irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
     noise, pixel_sort,
     typewriter::{
@@ -42,6 +44,7 @@ pub struct EngineParams {
     pub halftone_grayscale: bool,
     pub bloom: Option<(u8, u32, f32)>,
     pub pixel_sort: Option<(pixel_sort::SortDirection, u8, pixel_sort::SortMask)>,
+    pub color_theme: Option<ColorThemeConfig>,
     pub gradient_map: Option<Vec<Rgb>>,
 }
 
@@ -179,6 +182,32 @@ impl EngineParams {
             None
         };
 
+        let color_theme = if enabled("color_theme") {
+            let custom_colors = value_text(state, "theme_custom_colors")
+                .and_then(|t| parse_palette(&t))
+                .unwrap_or_default();
+            Some(ColorThemeConfig {
+                preset: ThemePreset::parse(&value_text(state, "theme_preset").unwrap_or_default()),
+                custom_colors,
+                allow_shades: value_bool(state, "theme_allow_shades", false),
+                shade_strength: value_f64(state, "theme_shade_strength", 0.65).clamp(0.0, 1.0)
+                    as f32,
+                brightness: value_f64(state, "theme_brightness", 0.0).clamp(-1.0, 1.0) as f32,
+                contrast: value_f64(state, "theme_contrast", 1.0).clamp(0.2, 2.5) as f32,
+                match_mode: ThemeMatchMode::parse(
+                    &value_text(state, "theme_match_mode").unwrap_or_default(),
+                ),
+                dither: ThemeDither::parse(&value_text(state, "theme_dither").unwrap_or_default()),
+                saturation: value_f64(state, "theme_saturation", 1.0).clamp(0.0, 2.5) as f32,
+                hue_bias: value_f64(state, "theme_hue_bias", 0.25).clamp(0.0, 1.0) as f32,
+                gamma: value_f64(state, "theme_gamma", 1.0).clamp(0.3, 2.5) as f32,
+                shade_steps: value_i64(state, "theme_shade_steps", 0).clamp(0, 16) as u32,
+                mix: value_f64(state, "theme_mix", 1.0).clamp(0.0, 1.0) as f32,
+            })
+        } else {
+            None
+        };
+
         EngineParams {
             saturation: value_f64(state, "saturation", 1.0).clamp(0.0, 5.0) as f32,
             posterize: if enabled("posterize") {
@@ -212,6 +241,7 @@ impl EngineParams {
             halftone_grayscale: value_bool(state, "halftone_grayscale", false),
             bloom,
             pixel_sort,
+            color_theme,
             gradient_map: if enabled("gradient") { gradient_map } else { None },
         }
     }
@@ -288,6 +318,9 @@ pub fn process(image: &image::RgbImage, params: &EngineParams, seed: u64) -> ima
     }
     if let Some((direction, threshold, mask)) = params.pixel_sort {
         img = pixel_sort::pixel_sort(&img, direction, threshold, mask);
+    }
+    if let Some(config) = &params.color_theme {
+        img = color_theme::color_theme(&img, config);
     }
     if let Some(stops) = &params.gradient_map {
         img = color::gradient_map(&img, stops);

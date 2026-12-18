@@ -1,7 +1,9 @@
 //! Behavioural tests for the Cyberpunk engine.
 
 use cyberpunk_engine::effects::{
-    color, geometry, glow,
+    color,
+    color_theme::{self, ColorThemeConfig, ThemeDither, ThemeMatchMode, ThemePreset},
+    geometry, glow,
     irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
     noise, pixel_sort,
     typewriter::{
@@ -775,4 +777,128 @@ fn typewriter_leaves_empty_pixels_in_light_areas() {
         }
     }
     assert!(inked > 30, "dark detail region must still be stamped");
+}
+
+#[test]
+fn color_theme_strict_mode_uses_only_theme_colors() {
+    let image = sample();
+    for preset in [
+        ThemePreset::Nord,
+        ThemePreset::Dracula,
+        ThemePreset::Mocha,
+        ThemePreset::Cyberpunk,
+        ThemePreset::TokyoNight,
+        ThemePreset::Catppuccin,
+        ThemePreset::Gruvbox,
+        ThemePreset::Solarized,
+        ThemePreset::Synthwave,
+        ThemePreset::Gameboy,
+        ThemePreset::Cga,
+    ] {
+        for dither in [
+            ThemeDither::None,
+            ThemeDither::Ordered,
+            ThemeDither::FloydSteinberg,
+        ] {
+            let cfg = ColorThemeConfig {
+                preset,
+                dither,
+                allow_shades: false,
+                ..ColorThemeConfig::default()
+            };
+            let allowed: std::collections::HashSet<[u8; 3]> =
+                cfg.resolved_palette().into_iter().collect();
+            let out = color_theme::color_theme(&image, &cfg);
+            assert_eq!(out.dimensions(), image.dimensions());
+            for px in out.pixels() {
+                assert!(
+                    allowed.contains(&px.0),
+                    "preset {preset:?} with dither {dither:?} emitted non-theme color {:?}",
+                    px.0
+                );
+            }
+        }
+    }
+
+    // Custom colors must also be strictly honoured.
+    let custom_cfg = ColorThemeConfig {
+        preset: ThemePreset::Custom,
+        custom_colors: vec![[10, 20, 30], [200, 100, 50]],
+        allow_shades: false,
+        ..ColorThemeConfig::default()
+    };
+    let out_custom = color_theme::color_theme(&image, &custom_cfg);
+    for px in out_custom.pixels() {
+        assert!(px.0 == [10, 20, 30] || px.0 == [200, 100, 50]);
+    }
+}
+
+#[test]
+fn color_theme_shades_and_brightness_adjust_lightness() {
+    let image = sample();
+    let strict = ColorThemeConfig {
+        preset: ThemePreset::Nord,
+        allow_shades: false,
+        ..ColorThemeConfig::default()
+    };
+    let shaded = ColorThemeConfig {
+        preset: ThemePreset::Nord,
+        allow_shades: true,
+        shade_strength: 0.85,
+        ..ColorThemeConfig::default()
+    };
+    let brighter = ColorThemeConfig {
+        brightness: 0.35,
+        ..shaded.clone()
+    };
+
+    let out_strict = color_theme::color_theme(&image, &strict);
+    let out_shaded = color_theme::color_theme(&image, &shaded);
+    let out_bright = color_theme::color_theme(&image, &brighter);
+
+    let mean_luma = |img: &RgbImage| -> f64 {
+        let sum: u64 = img.as_raw().iter().map(|&b| b as u64).sum();
+        sum as f64 / img.as_raw().len() as f64
+    };
+
+    assert_ne!(out_strict, out_shaded);
+    assert!(
+        mean_luma(&out_bright) > mean_luma(&out_shaded),
+        "positive brightness must lighten the themed image"
+    );
+}
+
+#[test]
+fn color_theme_schema_and_pipeline_integration() {
+    let mut state = StudioState::default_state();
+    assert!(!state.is_enabled("color_theme"));
+    assert!(EngineParams::from_state(&state).color_theme.is_none());
+
+    state.set_enabled("color_theme", true);
+    state.set("theme_preset", Value::Text("nord".into()));
+    state.set("theme_allow_shades", Value::Bool(false));
+    state.set("theme_match_mode", Value::Text("hue_priority".into()));
+
+    let params = EngineParams::from_state(&state);
+    let cfg = params.color_theme.expect("color_theme must be active");
+    assert_eq!(cfg.preset, ThemePreset::Nord);
+    assert_eq!(cfg.match_mode, ThemeMatchMode::HuePriority);
+    assert!(!cfg.allow_shades);
+
+    let out = cyberpunk_engine::process_state(&sample(), &state);
+    let nord: std::collections::HashSet<[u8; 3]> = cfg.resolved_palette().into_iter().collect();
+    for px in out.pixels() {
+        assert!(
+            nord.contains(&px.0),
+            "full pipeline with strict Nord theme produced non-Nord pixel {:?}",
+            px.0
+        );
+    }
+
+    let preset = serde_json::json!({
+        "theme_preset": "gruvbox",
+        "theme_allow_shades": true
+    });
+    let from_preset = params::state_from_preset(&preset);
+    assert!(from_preset.is_enabled("color_theme"));
 }

@@ -234,6 +234,12 @@ impl StudioModel {
                         .enabled
                         .insert("irregular_pixels".to_string(), false);
                 }
+                "color_theme" => {
+                    self.state.enabled.insert("quantize".to_string(), false);
+                }
+                "quantize" => {
+                    self.state.enabled.insert("color_theme".to_string(), false);
+                }
                 _ => {}
             }
         }
