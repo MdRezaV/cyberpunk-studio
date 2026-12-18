@@ -424,19 +424,20 @@ pub fn param_groups() -> Vec<EffectGroup> {
                     .desc("Monospace font style: classic slab-serif typewriter, clean mono, or Geist Pixel.")
                     .target("typewriter(img, config, seed)"),
                 ParamSpec::new("typewriter_text_mode", "Text Mode", ParamKind::Enum, "typewriter")
-                    .choices(&["density", "phrase"])
-                    .default("density")
-                    .neutral("density")
+                    .choices(&["smart", "density", "phrase"])
+                    .default("smart")
+                    .neutral("smart")
                     .desc(
-                        "Tone Match ranks characters by ink weight; Type Phrase types your exact \
-                         text sequentially across the image.",
+                        "Smart Shape picks characters matching local shapes and edge directions \
+                         (|, I, ! for verticals, -, _, = for horizontals, /, \\ for diagonals); \
+                         Tone Match ranks by ink weight; Type Phrase types your text in order.",
                     )
                     .target("typewriter(img, config, seed)"),
                 ParamSpec::new("typewriter_chars", "Characters", ParamKind::Text, "typewriter")
-                    .default(" .:-=+*#%@MW")
-                    .neutral(" .:-=+*#%@MW")
-                    .placeholder(" .:-=+*#%@MW")
-                    .desc("Characters or custom phrase used to build the typewriter image.")
+                    .default(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~")
+                    .neutral(" !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~")
+                    .placeholder("All typewriter characters or custom phrase")
+                    .desc("All typewriter characters (A-Z, a-z, 0-9, symbols) or a custom text.")
                     .target("typewriter(img, config, seed)"),
                 ParamSpec::new("typewriter_size", "Font Size", ParamKind::Int, "typewriter")
                     .range(6.0, 72.0, 1.0)

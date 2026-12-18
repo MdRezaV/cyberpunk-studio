@@ -35,6 +35,7 @@ fn choice_label(choice: &str) -> &str {
         "typewriter" => "Classic Typewriter",
         "mono" => "Clean Mono",
         "pixel" => "Geist Pixel",
+        "smart" => "Smart Shape",
         "density" => "Tone Match",
         "phrase" => "Type Phrase",
         "classic" => "Classic Ink",

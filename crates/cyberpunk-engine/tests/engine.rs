@@ -685,3 +685,60 @@ fn typewriter_schema_and_pipeline_integration() {
     let out = cyberpunk_engine::process_state(&sample(), &state);
     assert_eq!(out.dimensions(), (32, 24));
 }
+
+#[test]
+fn typewriter_default_charset_includes_full_keyboard_and_smart_mode() {
+    let state = StudioState::default_state();
+    assert_eq!(
+        state.get("typewriter_text_mode"),
+        Some(&Value::Text("smart".into()))
+    );
+    let chars = state
+        .get("typewriter_chars")
+        .and_then(|v| v.as_text())
+        .expect("typewriter_chars exists");
+    assert!(chars.contains('A') && chars.contains('Z'));
+    assert!(chars.contains('a') && chars.contains('z'));
+    assert!(chars.contains('0') && chars.contains('9'));
+    assert!(chars.contains('!') && chars.contains('/') && chars.contains('|'));
+
+    // Smart shape mode should reconstruct vertical vs horizontal bars cleanly.
+    let vert = RgbImage::from_fn(64, 64, |x, _| {
+        if (28..36).contains(&x) {
+            image::Rgb([10, 10, 10])
+        } else {
+            image::Rgb([250, 250, 250])
+        }
+    });
+    let horiz = RgbImage::from_fn(64, 64, |_, y| {
+        if (28..36).contains(&y) {
+            image::Rgb([10, 10, 10])
+        } else {
+            image::Rgb([250, 250, 250])
+        }
+    });
+    let cfg = TypewriterConfig {
+        text_mode: TypewriterTextMode::Smart,
+        size: 14,
+        ..TypewriterConfig::default()
+    };
+    let out_v = typewriter::typewriter(&vert, &cfg, 1);
+    let out_h = typewriter::typewriter(&horiz, &cfg, 1);
+    assert_ne!(out_v, out_h);
+
+    let box_avg = |img: &RgbImage, x0: u32, y0: u32, x1: u32, y1: u32| -> f64 {
+        let mut sum = 0u64;
+        let mut cnt = 0u64;
+        for y in y0..y1 {
+            for x in x0..x1 {
+                sum += pixel_at(img, x, y)[0] as u64;
+                cnt += 1;
+            }
+        }
+        sum as f64 / cnt as f64
+    };
+
+    // Bar region must be significantly darker than the clean paper background.
+    assert!(box_avg(&out_v, 26, 8, 38, 56) + 20.0 < box_avg(&out_v, 4, 4, 20, 20));
+    assert!(box_avg(&out_h, 8, 26, 56, 38) + 20.0 < box_avg(&out_h, 4, 4, 20, 20));
+}
