@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Cyberpunk Studio
+GenericName=Pixel Art & Retro Image Studio
+Comment=Pure-Rust pixel-art sprite editor and retro-futuristic image effects workstation
+Exec=cyberpunk-studio %F
+Icon=cyberpunk-studio
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;Photography;
+MimeType=image/png;image/jpeg;image/webp;image/bmp;image/tiff;image/gif;
+StartupNotify=true
+StartupWMClass=cyberpunk-studio
+Keywords=pixel;pixelart;sprite;aseprite;retro;cyberpunk;dither;crt;glitch;image;
