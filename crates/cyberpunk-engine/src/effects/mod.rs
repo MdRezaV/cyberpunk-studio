@@ -3,8 +3,13 @@
 use image::RgbImage;
 use rayon::prelude::*;
 
+pub mod anamorphic;
+pub mod ansi_art;
+pub mod blueprint;
 pub mod color;
 pub mod color_theme;
+pub mod crt;
+pub mod datamosh;
 pub mod geometry;
 pub mod glow;
 pub mod halftone;
@@ -12,6 +17,82 @@ pub mod irregular_pixels;
 pub mod noise;
 pub mod pixel_sort;
 pub mod typewriter;
+
+/// Blend mode used when compositing an effect stage over its input.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Screen,
+    Overlay,
+    Multiply,
+    Difference,
+}
+
+impl BlendMode {
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "screen" => Self::Screen,
+            "overlay" => Self::Overlay,
+            "multiply" => Self::Multiply,
+            "difference" | "diff" => Self::Difference,
+            _ => Self::Normal,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Normal => "normal",
+            Self::Screen => "screen",
+            Self::Overlay => "overlay",
+            Self::Multiply => "multiply",
+            Self::Difference => "difference",
+        }
+    }
+}
+
+/// Composite `top` over `base` using `mode` and `mix` (0.0 - 1.0).
+pub fn composite(base: &RgbImage, top: &RgbImage, mode: BlendMode, mix: f32) -> RgbImage {
+    let mix = mix.clamp(0.0, 1.0);
+    if base.dimensions() != top.dimensions() {
+        return top.clone();
+    }
+    if mix <= 0.0 {
+        return base.clone();
+    }
+    if mix >= 1.0 && mode == BlendMode::Normal {
+        return top.clone();
+    }
+    let mut out = RgbImage::new(base.width(), base.height());
+    let base_raw = base.as_raw();
+    let top_raw = top.as_raw();
+    out.as_mut()
+        .par_chunks_mut(3)
+        .zip(base_raw.par_chunks(3))
+        .zip(top_raw.par_chunks(3))
+        .for_each(|((dst, b), t)| {
+            for c in 0..3 {
+                let bf = b[c] as f32 / 255.0;
+                let tf = t[c] as f32 / 255.0;
+                let blended = match mode {
+                    BlendMode::Normal => tf,
+                    BlendMode::Screen => 1.0 - (1.0 - bf) * (1.0 - tf),
+                    BlendMode::Multiply => bf * tf,
+                    BlendMode::Overlay => {
+                        if bf < 0.5 {
+                            2.0 * bf * tf
+                        } else {
+                            1.0 - 2.0 * (1.0 - bf) * (1.0 - tf)
+                        }
+                    }
+                    BlendMode::Difference => (bf - tf).abs(),
+                };
+                let value = bf * (1.0 - mix) + blended * mix;
+                dst[c] = (value * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        });
+    out
+}
 
 /// An RGB triplet.
 pub type Rgb = [u8; 3];

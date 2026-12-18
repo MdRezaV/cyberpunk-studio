@@ -916,6 +916,126 @@ fn color_theme_schema_and_pipeline_integration() {
 }
 
 #[test]
+fn new_effects_and_pipeline_features_work() {
+    use cyberpunk_engine::effects::{
+        anamorphic::{anamorphic, AnamorphicConfig},
+        ansi_art::{ansi_art, AnsiArtConfig, AnsiMode},
+        blueprint::{blueprint, BlueprintConfig},
+        color::{tone, ToneConfig},
+        crt::{crt, CrtConfig, CrtMask},
+        datamosh::{datamosh, DatamoshConfig},
+        geometry::{transform, TransformConfig},
+        BlendMode,
+    };
+    use cyberpunk_engine::{histogram, PipelineCache};
+
+    let src = sample();
+    assert_eq!(params::param_groups().len(), 25);
+
+    // Transform: rotate90 swaps dimensions, crop shrinks dimensions
+    let rot = transform(
+        &src,
+        &TransformConfig {
+            rotate: 90,
+            flip_h: true,
+            flip_v: false,
+            crop_left: 10.0,
+            crop_right: 10.0,
+            crop_top: 0.0,
+            crop_bottom: 0.0,
+        },
+    );
+    assert!(rot.width() == src.height() && rot.height() < src.width());
+
+    // Tone
+    let toned = tone(
+        &src,
+        &ToneConfig {
+            exposure: 0.5,
+            contrast: 1.2,
+            gamma: 0.9,
+            temperature: 0.2,
+            tint: -0.1,
+        },
+    );
+    assert_eq!(toned.dimensions(), src.dimensions());
+    assert_ne!(toned.as_raw(), src.as_raw());
+
+    // CRT
+    let crt_out = crt(
+        &src,
+        &CrtConfig {
+            curvature: 0.4,
+            mask: CrtMask::Grille,
+            mask_strength: 0.5,
+            corner_radius: 0.1,
+            brightness: 1.15,
+        },
+    );
+    assert_eq!(crt_out.dimensions(), src.dimensions());
+    assert_eq!(crt_out.get_pixel(0, 0).0, [0, 0, 0]);
+
+    // Anamorphic
+    let flare = anamorphic(
+        &src,
+        &AnamorphicConfig {
+            threshold: 150,
+            length: 24,
+            intensity: 0.8,
+            tint: [0, 255, 255],
+        },
+    );
+    assert_eq!(flare.dimensions(), src.dimensions());
+
+    // Blueprint
+    let bp = blueprint(&src, &BlueprintConfig::default());
+    assert_eq!(bp.dimensions(), src.dimensions());
+
+    // Datamosh determinism
+    let dm1 = datamosh(&src, &DatamoshConfig::default(), 42);
+    let dm2 = datamosh(&src, &DatamoshConfig::default(), 42);
+    assert_eq!(dm1.as_raw(), dm2.as_raw());
+
+    // ANSI art modes
+    for mode in [AnsiMode::Braille, AnsiMode::Blocks, AnsiMode::HalfBlock] {
+        let out = ansi_art(
+            &src,
+            &AnsiArtConfig {
+                mode,
+                ..Default::default()
+            },
+        );
+        assert_eq!(out.dimensions(), src.dimensions());
+    }
+
+    // Reorderable stack & mix/blend
+    let mut s = StudioState::default_state();
+    s.set_enabled("pixelate", true);
+    s.set("pixel_size", 4i64);
+    s.set_enabled("blueprint", true);
+    s.set_group_mix("blueprint", 0.5);
+    s.set_group_blend("blueprint", "screen");
+    let before_move = cyberpunk_engine::process_state(&src, &s);
+    assert!(s.move_group("blueprint", -1));
+    let mut cache = PipelineCache::new();
+    let params = EngineParams::from_state(&s);
+    let seed = cyberpunk_engine::seed_for(&s);
+    let cached1 = cache.process_cached(&src, &params, seed);
+    let cached2 = cache.process_cached(&src, &params, seed);
+    assert_eq!(cached1.as_raw(), cached2.as_raw());
+    assert_eq!(cached1.dimensions(), before_move.dimensions());
+    assert_eq!(BlendMode::parse("screen"), BlendMode::Screen);
+
+    // Histogram pixel sum matches image dimensions
+    let (r, g, b, l) = histogram(&src);
+    let total = src.width() * src.height();
+    assert_eq!(r.iter().sum::<u32>(), total);
+    assert_eq!(g.iter().sum::<u32>(), total);
+    assert_eq!(b.iter().sum::<u32>(), total);
+    assert_eq!(l.iter().sum::<u32>(), total);
+}
+
+#[test]
 fn disabling_all_groups_leaves_the_image_untouched() {
     let image = sample();
     let mut state = StudioState::default_state();

@@ -1,23 +1,34 @@
-//! The processing pipeline: the fixed order in which the effects run.
+//! The processing pipeline: reorderable effect stages, per-stage blending,
+//! deterministic seeding, and incremental stage caching.
 
 use crate::effects::{
-    color,
+    anamorphic::{self, AnamorphicConfig},
+    ansi_art::{self, AnsiArtConfig, AnsiMode},
+    blueprint::{self, BlueprintConfig},
+    color::{self, ToneConfig},
     color_theme::{self, ColorThemeConfig, ThemeDither, ThemeMatchMode, ThemePreset},
-    geometry, glow, halftone,
+    composite,
+    crt::{self, CrtConfig, CrtMask},
+    datamosh::{self, DatamoshConfig},
+    geometry::{self, TransformConfig},
+    glow, halftone,
     irregular_pixels::{self, IrregularMode, IrregularPixelsConfig},
     noise, pixel_sort,
     typewriter::{
         self, TypewriterColorMode, TypewriterConfig, TypewriterFont, TypewriterLayout,
         TypewriterTextMode, DEFAULT_INK_COLOR, DEFAULT_PAPER_COLOR, DEFAULT_TYPEWRITER_CHARS,
     },
-    Rgb,
+    BlendMode, Rgb,
 };
-use crate::params::{parse_palette, parse_hex, StudioState, Value};
+use crate::params::{parse_hex, parse_palette, StudioState, Value};
 use crate::quantize::{quantize_image, Dither, QuantMethod};
+use std::collections::BTreeMap;
 
 /// The concrete, typed parameters the engine consumes.
 #[derive(Clone, Debug)]
 pub struct EngineParams {
+    pub transform: Option<TransformConfig>,
+    pub tone: Option<ToneConfig>,
     pub saturation: f32,
     pub posterize: Option<u8>,
     pub pixel_size: u32,
@@ -46,6 +57,17 @@ pub struct EngineParams {
     pub pixel_sort: Option<(pixel_sort::SortDirection, u8, pixel_sort::SortMask)>,
     pub color_theme: Option<ColorThemeConfig>,
     pub gradient_map: Option<Vec<Rgb>>,
+    pub crt: Option<CrtConfig>,
+    pub anamorphic: Option<AnamorphicConfig>,
+    pub blueprint: Option<BlueprintConfig>,
+    pub datamosh: Option<DatamoshConfig>,
+    pub ansi_art: Option<AnsiArtConfig>,
+    /// Ordered list of effect group ids.
+    pub order: Vec<String>,
+    /// Per-group opacity mix (0.0 - 1.0).
+    pub mix: BTreeMap<String, f32>,
+    /// Per-group blend mode.
+    pub blend: BTreeMap<String, BlendMode>,
 }
 
 fn value_f64(state: &StudioState, key: &str, fallback: f64) -> f64 {
@@ -78,11 +100,37 @@ fn value_text(state: &StudioState, key: &str) -> Option<String> {
 
 impl EngineParams {
     /// Build the engine parameters from a studio state.
-    ///
-    /// Disabled groups contribute their *neutral* value; optional groups
-    /// contribute `None`, which makes the pipeline skip the stage entirely.
     pub fn from_state(state: &StudioState) -> EngineParams {
         let enabled = |group: &str| state.is_enabled(group);
+
+        let transform = if enabled("transform") {
+            let rot = value_text(state, "transform_rotate")
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+            Some(TransformConfig {
+                rotate: rot,
+                flip_h: value_bool(state, "transform_flip_h", false),
+                flip_v: value_bool(state, "transform_flip_v", false),
+                crop_left: value_f64(state, "crop_left", 0.0).clamp(0.0, 45.0) as f32,
+                crop_right: value_f64(state, "crop_right", 0.0).clamp(0.0, 45.0) as f32,
+                crop_top: value_f64(state, "crop_top", 0.0).clamp(0.0, 45.0) as f32,
+                crop_bottom: value_f64(state, "crop_bottom", 0.0).clamp(0.0, 45.0) as f32,
+            })
+        } else {
+            None
+        };
+
+        let tone = if enabled("tone") {
+            Some(ToneConfig {
+                exposure: value_f64(state, "tone_exposure", 0.0).clamp(-2.0, 2.0) as f32,
+                contrast: value_f64(state, "tone_contrast", 1.0).clamp(0.2, 2.5) as f32,
+                gamma: value_f64(state, "tone_gamma", 1.0).clamp(0.3, 2.5) as f32,
+                temperature: value_f64(state, "tone_temperature", 0.0).clamp(-1.0, 1.0) as f32,
+                tint: value_f64(state, "tone_tint", 0.0).clamp(-1.0, 1.0) as f32,
+            })
+        } else {
+            None
+        };
 
         let palette = value_text(state, "palette")
             .and_then(|text| parse_palette(&text))
@@ -211,7 +259,86 @@ impl EngineParams {
             None
         };
 
+        let crt = if enabled("crt") {
+            Some(CrtConfig {
+                curvature: value_f64(state, "crt_curvature", 0.25).clamp(0.0, 1.0) as f32,
+                mask: CrtMask::parse(&value_text(state, "crt_mask").unwrap_or_default()),
+                mask_strength: value_f64(state, "crt_mask_strength", 0.35).clamp(0.0, 1.0) as f32,
+                corner_radius: value_f64(state, "crt_corner_radius", 0.06).clamp(0.0, 0.35) as f32,
+                brightness: value_f64(state, "crt_brightness", 1.15).clamp(0.5, 1.8) as f32,
+            })
+        } else {
+            None
+        };
+
+        let anamorphic = if enabled("anamorphic") {
+            Some(AnamorphicConfig {
+                threshold: value_i64(state, "anamorphic_threshold", 205).clamp(0, 255) as u8,
+                length: value_i64(state, "anamorphic_length", 48).clamp(4, 256) as u32,
+                intensity: value_f64(state, "anamorphic_intensity", 0.75).clamp(0.0, 1.0) as f32,
+                tint: value_text(state, "anamorphic_tint")
+                    .and_then(|t| parse_hex(&t))
+                    .unwrap_or([0x38, 0xE8, 0xFF]),
+            })
+        } else {
+            None
+        };
+
+        let blueprint = if enabled("blueprint") {
+            Some(BlueprintConfig {
+                threshold: value_i64(state, "blueprint_threshold", 48).clamp(5, 220) as u8,
+                thickness: value_i64(state, "blueprint_thickness", 1).clamp(1, 4) as u32,
+                line_color: value_text(state, "blueprint_line_color")
+                    .and_then(|t| parse_hex(&t))
+                    .unwrap_or([0x66, 0xE6, 0xFF]),
+                bg_color: value_text(state, "blueprint_bg_color")
+                    .and_then(|t| parse_hex(&t))
+                    .unwrap_or([0x0A, 0x1E, 0x3D]),
+                overlay: value_bool(state, "blueprint_overlay", false),
+            })
+        } else {
+            None
+        };
+
+        let datamosh = if enabled("datamosh") {
+            Some(DatamoshConfig {
+                block_size: value_i64(state, "datamosh_block_size", 16).clamp(4, 64) as u32,
+                shift_amount: value_i64(state, "datamosh_shift", 24).clamp(0, 128) as u32,
+                shift_prob: value_f64(state, "datamosh_prob", 0.25).clamp(0.0, 1.0) as f32,
+                chroma_bleed: value_f64(state, "datamosh_bleed", 0.5).clamp(0.0, 1.0) as f32,
+                seed: value_i64(state, "datamosh_seed", 1).clamp(1, 1000) as u32,
+            })
+        } else {
+            None
+        };
+
+        let ansi_art = if enabled("ansi_art") {
+            Some(AnsiArtConfig {
+                mode: AnsiMode::parse(&value_text(state, "ansi_mode").unwrap_or_default()),
+                cell_size: value_i64(state, "ansi_cell_size", 10).clamp(4, 32) as u32,
+                threshold: value_i64(state, "ansi_threshold", 120).clamp(0, 255) as u8,
+                invert: value_bool(state, "ansi_invert", false),
+                color: value_bool(state, "ansi_color", true),
+                ink_color: value_text(state, "ansi_ink")
+                    .and_then(|t| parse_hex(&t))
+                    .unwrap_or([0x6C, 0xFF, 0x8F]),
+                bg_color: value_text(state, "ansi_bg")
+                    .and_then(|t| parse_hex(&t))
+                    .unwrap_or([0x0A, 0x0C, 0x10]),
+            })
+        } else {
+            None
+        };
+
+        let blend = state
+            .blend
+            .iter()
+            .map(|(k, v)| (k.clone(), BlendMode::parse(v)))
+            .collect();
+
         EngineParams {
+            transform,
+            tone,
             saturation: value_f64(state, "saturation", 1.0).clamp(0.0, 5.0) as f32,
             posterize: if enabled("posterize") {
                 state
@@ -246,6 +373,14 @@ impl EngineParams {
             pixel_sort,
             color_theme,
             gradient_map: if enabled("gradient") { gradient_map } else { None },
+            crt,
+            anamorphic,
+            blueprint,
+            datamosh,
+            ansi_art,
+            order: state.effective_order(),
+            mix: state.mix.clone(),
+            blend,
         }
     }
 }
@@ -254,81 +389,275 @@ impl EngineParams {
 /// identical in the preview and in the export.
 pub fn seed_for(state: &StudioState) -> u64 {
     let signature = state.signature();
+    fnv1a(signature.as_bytes())
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in signature.as_bytes() {
+    for byte in bytes {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
     hash
 }
 
-/// Run the full pipeline on an image.
-pub fn process(image: &image::RgbImage, params: &EngineParams, seed: u64) -> image::RgbImage {
-    let mut img = image.clone();
+fn stage_is_active(stage: &str, params: &EngineParams) -> bool {
+    match stage {
+        "transform" => params.transform.is_some(),
+        "tone" => params.tone.is_some(),
+        "color" => (params.saturation - 1.0).abs() > f32::EPSILON,
+        "posterize" => params.posterize.is_some(),
+        "pixelate" => params.pixel_size > 1,
+        "irregular_pixels" => params.irregular_pixels.is_some(),
+        "quantize" => params.quantize_enabled,
+        "typewriter" => params.typewriter.is_some(),
+        "chromatic" => params.chromatic != 0,
+        "glitch" => params.glitch > 0.0,
+        "noise" => params.noise > 0.0,
+        "neon" => params.neon_edge.is_some(),
+        "scanlines" => params.scanlines > 0.0,
+        "vignette" => params.vignette > 0.0,
+        "vhs" => params.vhs_tracking > 0.0,
+        "halftone" => params.halftone.is_some(),
+        "bloom" => params.bloom.is_some(),
+        "pixelsort" => params.pixel_sort.is_some(),
+        "color_theme" => params.color_theme.is_some(),
+        "gradient" => params.gradient_map.is_some(),
+        "crt" => params.crt.is_some(),
+        "anamorphic" => params.anamorphic.is_some(),
+        "blueprint" => params.blueprint.is_some(),
+        "datamosh" => params.datamosh.is_some(),
+        "ansi_art" => params.ansi_art.is_some(),
+        _ => false,
+    }
+}
 
-    if (params.saturation - 1.0).abs() > f32::EPSILON {
-        img = color::saturation(&img, params.saturation);
-    }
-    if let Some(bits) = params.posterize {
-        img = color::posterize(&img, bits);
-    }
-    if params.pixel_size > 1 {
-        img = geometry::pixelate(&img, params.pixel_size);
-    }
-    if let Some(config) = &params.irregular_pixels {
-        img = irregular_pixels::irregular_pixels(&img, config, seed ^ 0xA1B2_C3D4);
-    }
-
-    if params.quantize_enabled {
-        img = quantize_image(
-            &img,
+fn run_stage(stage: &str, img: &image::RgbImage, params: &EngineParams, seed: u64) -> image::RgbImage {
+    let raw = match stage {
+        "transform" => match &params.transform {
+            Some(cfg) => geometry::transform(img, cfg),
+            None => return img.clone(),
+        },
+        "tone" => match &params.tone {
+            Some(cfg) => color::tone(img, cfg),
+            None => return img.clone(),
+        },
+        "color" => color::saturation(img, params.saturation),
+        "posterize" => match params.posterize {
+            Some(bits) => color::posterize(img, bits),
+            None => return img.clone(),
+        },
+        "pixelate" => geometry::pixelate(img, params.pixel_size),
+        "irregular_pixels" => match &params.irregular_pixels {
+            Some(cfg) => irregular_pixels::irregular_pixels(img, cfg, seed ^ 0xA1B2_C3D4),
+            None => return img.clone(),
+        },
+        "quantize" => quantize_image(
+            img,
             params.colors,
             params.dither,
             params.palette.as_deref(),
             params.quant_method,
-        );
+        ),
+        "typewriter" => match &params.typewriter {
+            Some(cfg) => typewriter::typewriter(img, cfg, seed ^ 0x5459_5045),
+            None => return img.clone(),
+        },
+        "chromatic" => geometry::chromatic_aberration(img, params.chromatic),
+        "glitch" => noise::glitch(img, params.glitch, seed),
+        "noise" => noise::gaussian_noise(img, params.noise, seed ^ 0x5DEE_CE66),
+        "neon" => match params.neon_edge {
+            Some(c) => glow::neon_edge(img, c, params.neon_threshold, params.neon_radius),
+            None => return img.clone(),
+        },
+        "scanlines" => geometry::scanlines(img, params.scanlines),
+        "vignette" => geometry::vignette(img, params.vignette),
+        "vhs" => noise::vhs_tracking(img, params.vhs_tracking, params.vhs_wave_freq, seed ^ 0x1234_5678),
+        "halftone" => match params.halftone {
+            Some(dot) => halftone::halftone(img, dot, params.halftone_angle, params.halftone_grayscale),
+            None => return img.clone(),
+        },
+        "bloom" => match params.bloom {
+            Some((t, r, i)) => glow::bloom(img, t, r, i),
+            None => return img.clone(),
+        },
+        "pixelsort" => match params.pixel_sort {
+            Some((d, t, m)) => pixel_sort::pixel_sort(img, d, t, m),
+            None => return img.clone(),
+        },
+        "color_theme" => match &params.color_theme {
+            Some(cfg) => color_theme::color_theme(img, cfg),
+            None => return img.clone(),
+        },
+        "gradient" => match &params.gradient_map {
+            Some(stops) => color::gradient_map(img, stops),
+            None => return img.clone(),
+        },
+        "crt" => match &params.crt {
+            Some(cfg) => crt::crt(img, cfg),
+            None => return img.clone(),
+        },
+        "anamorphic" => match &params.anamorphic {
+            Some(cfg) => anamorphic::anamorphic(img, cfg),
+            None => return img.clone(),
+        },
+        "blueprint" => match &params.blueprint {
+            Some(cfg) => blueprint::blueprint(img, cfg),
+            None => return img.clone(),
+        },
+        "datamosh" => match &params.datamosh {
+            Some(cfg) => datamosh::datamosh(img, cfg, seed ^ 0xDA7A_0054),
+            None => return img.clone(),
+        },
+        "ansi_art" => match &params.ansi_art {
+            Some(cfg) => ansi_art::ansi_art(img, cfg),
+            None => return img.clone(),
+        },
+        _ => return img.clone(),
+    };
+
+    let mix = params.mix.get(stage).copied().unwrap_or(1.0);
+    let blend = params.blend.get(stage).copied().unwrap_or(BlendMode::Normal);
+    if stage == "transform" || (mix >= 1.0 && blend == BlendMode::Normal) {
+        raw
+    } else {
+        composite(img, &raw, blend, mix)
     }
-    if let Some(config) = &params.typewriter {
-        img = typewriter::typewriter(&img, config, seed ^ 0x5459_5045);
+}
+
+fn stage_signature(stage: &str, params: &EngineParams, seed: u64) -> String {
+    let mix = params.mix.get(stage).copied().unwrap_or(1.0);
+    let blend = params
+        .blend
+        .get(stage)
+        .copied()
+        .unwrap_or(BlendMode::Normal)
+        .as_str();
+    let body = match stage {
+        "transform" => format!("{:?}", params.transform),
+        "tone" => format!("{:?}", params.tone),
+        "color" => format!("{:.4}", params.saturation),
+        "posterize" => format!("{:?}", params.posterize),
+        "pixelate" => format!("{}", params.pixel_size),
+        "irregular_pixels" => format!("{:?}:{seed}", params.irregular_pixels),
+        "quantize" => format!(
+            "{}:{}:{:?}:{:?}:{:?}",
+            params.quantize_enabled, params.colors, params.dither, params.quant_method, params.palette
+        ),
+        "typewriter" => format!("{:?}:{seed}", params.typewriter),
+        "chromatic" => format!("{}", params.chromatic),
+        "glitch" => format!("{:.4}:{seed}", params.glitch),
+        "noise" => format!("{:.4}:{seed}", params.noise),
+        "neon" => format!("{:?}:{}:{}", params.neon_edge, params.neon_threshold, params.neon_radius),
+        "scanlines" => format!("{:.4}", params.scanlines),
+        "vignette" => format!("{:.4}", params.vignette),
+        "vhs" => format!("{:.4}:{:.5}:{seed}", params.vhs_tracking, params.vhs_wave_freq),
+        "halftone" => format!("{:?}:{:.3}:{}", params.halftone, params.halftone_angle, params.halftone_grayscale),
+        "bloom" => format!("{:?}", params.bloom),
+        "pixelsort" => format!("{:?}", params.pixel_sort),
+        "color_theme" => format!("{:?}", params.color_theme),
+        "gradient" => format!("{:?}", params.gradient_map),
+        "crt" => format!("{:?}", params.crt),
+        "anamorphic" => format!("{:?}", params.anamorphic),
+        "blueprint" => format!("{:?}", params.blueprint),
+        "datamosh" => format!("{:?}:{seed}", params.datamosh),
+        "ansi_art" => format!("{:?}", params.ansi_art),
+        _ => String::new(),
+    };
+    format!("{stage}|{body}|{mix:.3}|{blend}")
+}
+
+/// Incremental per-stage cache so tweaking a late effect skips earlier stages.
+#[derive(Default)]
+pub struct PipelineCache {
+    source_key: u64,
+    stages: Vec<(u64, image::RgbImage)>,
+}
+
+impl PipelineCache {
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    if params.chromatic != 0 {
-        img = geometry::chromatic_aberration(&img, params.chromatic);
-    }
-    if params.glitch > 0.0 {
-        img = noise::glitch(&img, params.glitch, seed);
-    }
-    if params.noise > 0.0 {
-        img = noise::gaussian_noise(&img, params.noise, seed ^ 0x5DEE_CE66);
-    }
-    if let Some(color) = params.neon_edge {
-        img = glow::neon_edge(&img, color, params.neon_threshold, params.neon_radius);
-    }
-    if params.scanlines > 0.0 {
-        img = geometry::scanlines(&img, params.scanlines);
-    }
-    if params.vignette > 0.0 {
-        img = geometry::vignette(&img, params.vignette);
-    }
-    if params.vhs_tracking > 0.0 {
-        img = noise::vhs_tracking(&img, params.vhs_tracking, params.vhs_wave_freq, seed ^ 0x1234_5678);
-    }
-    if let Some(dot_size) = params.halftone {
-        img = halftone::halftone(&img, dot_size, params.halftone_angle, params.halftone_grayscale);
-    }
-    if let Some((threshold, radius, intensity)) = params.bloom {
-        img = glow::bloom(&img, threshold, radius, intensity);
-    }
-    if let Some((direction, threshold, mask)) = params.pixel_sort {
-        img = pixel_sort::pixel_sort(&img, direction, threshold, mask);
-    }
-    if let Some(config) = &params.color_theme {
-        img = color_theme::color_theme(&img, config);
-    }
-    if let Some(stops) = &params.gradient_map {
-        img = color::gradient_map(&img, stops);
+    pub fn clear(&mut self) {
+        self.source_key = 0;
+        self.stages.clear();
     }
 
+    /// Run the pipeline using cached intermediate buffers when upstream stages match.
+    pub fn process_cached(
+        &mut self,
+        image: &image::RgbImage,
+        params: &EngineParams,
+        seed: u64,
+    ) -> image::RgbImage {
+        let raw = image.as_raw();
+        let src_key = fnv1a(&[
+            &image.width().to_le_bytes()[..],
+            &image.height().to_le_bytes()[..],
+            &raw.len().to_le_bytes()[..],
+            &raw[..raw.len().min(4096)],
+            &raw[raw.len().saturating_sub(4096)..],
+        ].concat());
+
+        if self.source_key != src_key {
+            self.source_key = src_key;
+            self.stages.clear();
+        }
+
+        let mut upstream_hash = src_key;
+        let mut cache_idx = 0usize;
+        let mut current: Option<image::RgbImage> = None;
+
+        for stage in &params.order {
+            if !stage_is_active(stage, params) {
+                continue;
+            }
+            let sig = stage_signature(stage, params, seed);
+            let combined = fnv1a(&[&upstream_hash.to_le_bytes()[..], sig.as_bytes()].concat());
+            upstream_hash = combined;
+
+            if let Some((cached_hash, _)) = self.stages.get(cache_idx) {
+                if *cached_hash == combined {
+                    cache_idx += 1;
+                    continue;
+                }
+            }
+
+            // Cache miss: materialize previous stage image if needed and truncate tail.
+            if current.is_none() {
+                current = Some(if cache_idx > 0 {
+                    self.stages[cache_idx - 1].1.clone()
+                } else {
+                    image.clone()
+                });
+            }
+            self.stages.truncate(cache_idx);
+            let next = run_stage(stage, current.as_ref().unwrap(), params, seed);
+            self.stages.push((combined, next.clone()));
+            current = Some(next);
+            cache_idx += 1;
+        }
+
+        self.stages.truncate(cache_idx);
+        if let Some(img) = current {
+            img
+        } else if cache_idx > 0 {
+            self.stages[cache_idx - 1].1.clone()
+        } else {
+            image.clone()
+        }
+    }
+}
+
+/// Run the full pipeline on an image.
+pub fn process(image: &image::RgbImage, params: &EngineParams, seed: u64) -> image::RgbImage {
+    let mut img = image.clone();
+    for stage in &params.order {
+        if stage_is_active(stage, params) {
+            img = run_stage(stage, &img, params, seed);
+        }
+    }
     img
 }
 
@@ -337,4 +666,22 @@ pub fn process_state(image: &image::RgbImage, state: &StudioState) -> image::Rgb
     let params = EngineParams::from_state(state);
     let seed = seed_for(state);
     process(image, &params, seed)
+}
+
+/// Compute 256-bin R, G, B, and Luma histograms for an image.
+pub fn histogram(image: &image::RgbImage) -> ([u32; 256], [u32; 256], [u32; 256], [u32; 256]) {
+    let mut r = [0u32; 256];
+    let mut g = [0u32; 256];
+    let mut b = [0u32; 256];
+    let mut l = [0u32; 256];
+    for p in image.as_raw().chunks_exact(3) {
+        r[p[0] as usize] += 1;
+        g[p[1] as usize] += 1;
+        b[p[2] as usize] += 1;
+        let lum = (0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32)
+            .round()
+            .clamp(0.0, 255.0) as usize;
+        l[lum] += 1;
+    }
+    (r, g, b, l)
 }

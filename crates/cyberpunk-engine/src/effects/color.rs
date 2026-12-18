@@ -4,6 +4,65 @@ use super::{luma_plane, Rgb};
 use image::RgbImage;
 use rayon::prelude::*;
 
+/// Basic tone adjustment parameters.
+#[derive(Clone, Debug)]
+pub struct ToneConfig {
+    /// Exposure shift in stops (-2.0 - 2.0).
+    pub exposure: f32,
+    /// Contrast factor (0.2 - 2.5).
+    pub contrast: f32,
+    /// Gamma exponent (0.3 - 2.5).
+    pub gamma: f32,
+    /// Warm/cool temperature shift (-1.0 - 1.0).
+    pub temperature: f32,
+    /// Green/magenta tint shift (-1.0 - 1.0).
+    pub tint: f32,
+}
+
+impl Default for ToneConfig {
+    fn default() -> Self {
+        Self {
+            exposure: 0.0,
+            contrast: 1.0,
+            gamma: 1.0,
+            temperature: 0.0,
+            tint: 0.0,
+        }
+    }
+}
+
+/// Apply exposure, contrast, gamma, temperature, and tint adjustments.
+pub fn tone(image: &RgbImage, config: &ToneConfig) -> RgbImage {
+    let exposure_gain = 2.0f32.powf(config.exposure.clamp(-2.0, 2.0));
+    let contrast = config.contrast.clamp(0.2, 2.5);
+    let inv_gamma = 1.0 / config.gamma.clamp(0.3, 2.5);
+    let temp = config.temperature.clamp(-1.0, 1.0);
+    let tint = config.tint.clamp(-1.0, 1.0);
+
+    let r_wb = 1.0 + temp * 0.25 + tint * 0.12;
+    let g_wb = 1.0 - tint * 0.18;
+    let b_wb = 1.0 - temp * 0.25 + tint * 0.12;
+
+    let mut out = RgbImage::new(image.width(), image.height());
+    let source = image.as_raw();
+    let target = out.as_mut();
+    target
+        .par_chunks_mut(3)
+        .zip(source.par_chunks(3))
+        .for_each(|(out, pixel)| {
+            let gains = [r_wb, g_wb, b_wb];
+            for c in 0..3 {
+                let mut v = (pixel[c] as f32 / 255.0) * exposure_gain * gains[c];
+                v = ((v - 0.5) * contrast + 0.5).clamp(0.0, 1.0);
+                if (inv_gamma - 1.0).abs() > 1e-4 {
+                    v = v.powf(inv_gamma);
+                }
+                out[c] = (v * 255.0).round().clamp(0.0, 255.0) as u8;
+            }
+        });
+    out
+}
+
 /// Adjust the colour saturation by `factor` (1.0 keeps the image).
 pub fn saturation(image: &RgbImage, factor: f32) -> RgbImage {
     let factor = factor.clamp(0.0, 5.0);

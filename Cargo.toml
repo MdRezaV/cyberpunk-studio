@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/cyberpunk-engine", "crates/cyberpunk-studio"]
+members = ["crates/cyberpunk-engine", "crates/cyberpunk-studio", "crates/cyberpunk-cli"]
 
 [workspace.package]
 version = "1.0.0"
@@ -11,7 +11,7 @@ rust-version = "1.77"
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff", "bmp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "tiff", "bmp", "gif"] }
 rayon = "1"
 rand = "0.8"
 rand_chacha = "0.3"

@@ -49,8 +49,22 @@ impl CanvasView {
         (scale, w, h)
     }
 
-    fn on_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, _cx: &mut Context<Self>) {
+    fn on_mouse_down(&mut self, event: &MouseDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         if event.button != MouseButton::Left && event.button != MouseButton::Middle {
+            return;
+        }
+        if event.button == MouseButton::Left && self.model.read(cx).eyedropper {
+            let (scale, w, h) = self.current_scale(cx);
+            if w > 0 && h > 0 {
+                let stage_w = (w as f64 * scale) as f32;
+                let stage_h = (h as f64 * scale) as f32;
+                let bounds = self.container_bounds.get();
+                let left = bounds.origin.x + bounds.size.width / 2.0 + self.pan.x - px(stage_w / 2.0);
+                let top = bounds.origin.y + bounds.size.height / 2.0 + self.pan.y - px(stage_h / 2.0);
+                let u = (f32::from(event.position.x - left) / stage_w).clamp(0.0, 1.0);
+                let v = (f32::from(event.position.y - top) / stage_h).clamp(0.0, 1.0);
+                self.model.update(cx, |m, cx| m.pick_color_at(u, v, cx));
+            }
             return;
         }
         if !self.wiping {
@@ -204,6 +218,12 @@ impl Render for CanvasView {
 
         let bounds_cell = self.container_bounds.clone();
         let pan = self.pan;
+        let show_hist = self.model.read(cx).show_histogram;
+        let hist = if show_hist {
+            self.model.read(cx).histogram.clone()
+        } else {
+            None
+        };
 
         div()
             .id("canvas-root")
@@ -259,6 +279,55 @@ impl Render for CanvasView {
                             }),
                     ),
             )
+            // Optional live RGB/Luma histogram overlay
+            .when_some(hist, |el, h| {
+                el.child(
+                    div()
+                        .absolute()
+                        .right(px(12.0))
+                        .bottom(px(12.0))
+                        .w(px(208.0))
+                        .h(px(86.0))
+                        .p(px(6.0))
+                        .bg(theme::surface())
+                        .border_2()
+                        .border_color(theme::border())
+                        .shadow(theme::pixel_shadow_sm())
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(9.0))
+                                .text_color(theme::secondary())
+                                .child("HISTOGRAM (RGB / LUMA)"),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_1()
+                                .items_end()
+                                .gap(px(1.0))
+                                .children((0..64).map(|i| {
+                                    let lh = (h.l[i] * 52.0).round().max(1.0);
+                                    let rh = (h.r[i] * 52.0).round();
+                                    let gh = (h.g[i] * 52.0).round();
+                                    let bh = (h.b[i] * 52.0).round();
+                                    let bar_color = if rh >= gh && rh >= bh {
+                                        gpui::rgba(0xff5577cc)
+                                    } else if gh >= rh && gh >= bh {
+                                        gpui::rgba(0x66ff99cc)
+                                    } else {
+                                        gpui::rgba(0x55ccffcc)
+                                    };
+                                    div()
+                                        .w(px(2.0))
+                                        .h(px(lh))
+                                        .bg(bar_color)
+                                })),
+                        ),
+                )
+            })
             .into_any_element()
     }
 }

@@ -23,6 +23,11 @@ actions!(
         ZoomIn,
         ZoomOut,
         CloseDialog,
+        PasteImage,
+        CopyImage,
+        ToggleEyedropper,
+        ToggleHistogram,
+        RandomizeEffects,
     ]
 );
 
@@ -31,6 +36,8 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-o", OpenImage, Some("Studio")),
         KeyBinding::new("ctrl-e", ExportImage, Some("Studio")),
         KeyBinding::new("ctrl-s", SavePreset, Some("Studio")),
+        KeyBinding::new("ctrl-v", PasteImage, Some("Studio")),
+        KeyBinding::new("ctrl-shift-c", CopyImage, Some("Studio")),
         KeyBinding::new("ctrl-z", Undo, Some("Studio")),
         KeyBinding::new("ctrl-y", Redo, Some("Studio")),
         KeyBinding::new("ctrl-shift-z", Redo, Some("Studio")),
@@ -46,6 +53,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("p", ViewProcessed, Some("Studio")),
         KeyBinding::new("w", ViewWipe, Some("Studio")),
         KeyBinding::new("s", ViewSplit, Some("Studio")),
+        KeyBinding::new("i", ToggleEyedropper, Some("Studio")),
+        KeyBinding::new("h", ToggleHistogram, Some("Studio")),
+        KeyBinding::new("r", RandomizeEffects, Some("Studio")),
         KeyBinding::new("escape", CloseDialog, Some("Studio")),
     ]);
 }

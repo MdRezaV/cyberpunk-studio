@@ -10,9 +10,9 @@ pub mod text_input;
 pub mod toolbar;
 
 use crate::actions::{
-    ClearAll, CloseDialog, ExportImage, OpenImage, Redo, ResetAll, SavePreset, ToggleFocus,
-    ToggleWipe, Undo, ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit,
-    ZoomIn, ZoomOut,
+    ClearAll, CloseDialog, CopyImage, ExportImage, OpenImage, PasteImage, RandomizeEffects, Redo,
+    ResetAll, SavePreset, ToggleEyedropper, ToggleFocus, ToggleHistogram, ToggleWipe, Undo,
+    ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
 };
 use crate::state::{create_studio_model, is_supported_image_path, save_window_size, StudioModel};
 use crate::theme;
@@ -224,6 +224,21 @@ impl Render for StudioView {
             }))
             .on_action(cx.listener(|this, _: &ToggleFocus, _w, cx| {
                 this.model.update(cx, |m, cx| m.toggle_focus(cx));
+            }))
+            .on_action(cx.listener(|this, _: &PasteImage, _w, cx| {
+                this.model.update(cx, |m, cx| m.paste_image_from_clipboard(cx));
+            }))
+            .on_action(cx.listener(|this, _: &CopyImage, _w, cx| {
+                this.model.update(cx, |m, cx| m.copy_image_to_clipboard(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleEyedropper, _w, cx| {
+                this.model.update(cx, |m, cx| m.toggle_eyedropper(cx));
+            }))
+            .on_action(cx.listener(|this, _: &ToggleHistogram, _w, cx| {
+                this.model.update(cx, |m, cx| m.toggle_histogram(cx));
+            }))
+            .on_action(cx.listener(|this, _: &RandomizeEffects, _w, cx| {
+                this.model.update(cx, |m, cx| m.randomize_effects(cx));
             }))
             .on_action(cx.listener(|this, _: &ZoomFit, _w, cx| {
                 this.model.update(cx, |m, cx| m.set_zoom(true, 1.0, cx));

@@ -10,11 +10,12 @@ pub mod pipeline;
 pub mod presets;
 pub mod quantize;
 
+pub use effects::BlendMode;
 pub use params::{
     apply_preset, parse_hex, parse_palette, param_groups, spec_for, state_from_preset, EffectGroup,
     ParamKind, ParamSpec, StudioState, Value, SCHEMA_VERSION,
 };
-pub use pipeline::{process, process_state, seed_for, EngineParams};
+pub use pipeline::{histogram, process, process_state, seed_for, EngineParams, PipelineCache};
 pub use quantize::{Dither, QuantMethod};
 
 /// The schema of every effect group, ready to be handed to the frontend.

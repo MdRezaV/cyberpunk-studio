@@ -49,14 +49,24 @@ fn the_format_is_derived_from_the_extension() {
     assert_eq!(OutputFormat::from_path(Path::new("a.JPG")), Some(OutputFormat::Jpeg));
     assert_eq!(OutputFormat::from_path(Path::new("a.jpeg")), Some(OutputFormat::Jpeg));
     assert_eq!(OutputFormat::from_path(Path::new("a.webp")), Some(OutputFormat::WebP));
-    assert_eq!(OutputFormat::from_path(Path::new("a.gif")), None);
+    assert_eq!(OutputFormat::from_path(Path::new("a.tiff")), Some(OutputFormat::Tiff));
+    assert_eq!(OutputFormat::from_path(Path::new("a.bmp")), Some(OutputFormat::Bmp));
+    assert_eq!(OutputFormat::from_path(Path::new("a.gif")), Some(OutputFormat::Gif));
+    assert_eq!(OutputFormat::from_path(Path::new("a.svg")), None);
     assert_eq!(OutputFormat::from_path(Path::new("a")), None);
 }
 
 #[test]
 fn every_format_produces_a_decodable_image() {
     let image = sample_image(24, 16);
-    for format in [OutputFormat::Png, OutputFormat::Jpeg, OutputFormat::WebP] {
+    for format in [
+        OutputFormat::Png,
+        OutputFormat::Jpeg,
+        OutputFormat::WebP,
+        OutputFormat::Tiff,
+        OutputFormat::Bmp,
+        OutputFormat::Gif,
+    ] {
         let bytes = encode(&image, format, 90, None, false).expect("encoding failed");
         assert!(!bytes.is_empty(), "{format:?} produced no bytes");
         let decoded = image::load_from_memory(&bytes).expect("the output could not be decoded");
@@ -455,9 +465,9 @@ fn an_export_to_an_unknown_format_fails() {
     write_atomic(&source, &bytes).unwrap();
     open_image_in(&state, &source).unwrap();
 
-    let target = directory.path().join("export.gif");
+    let target = directory.path().join("export.svg");
     let error = export_image_in(&state, &default_state_json(), &target, 90, false)
-        .expect_err("a GIF must be rejected");
+        .expect_err("an SVG must be rejected");
     assert!(error.contains("Unsupported output format"));
     assert!(!target.exists(), "the file must not have been written");
 }

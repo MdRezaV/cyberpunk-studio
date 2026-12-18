@@ -53,10 +53,21 @@ impl EffectPanel {
 
 impl Render for EffectPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (enabled_map, total_groups) = {
+        let (enabled_map, total_groups, effective_order, mix_map, blend_map) = {
             let m = self.model.read(cx);
-            (m.state.enabled.clone(), m.schema.groups.len())
+            (
+                m.state.enabled.clone(),
+                m.schema.groups.len(),
+                m.state.effective_order(),
+                m.state.mix.clone(),
+                m.state.blend.clone(),
+            )
         };
+
+        let ordered_indices: Vec<usize> = effective_order
+            .iter()
+            .filter_map(|id| self.cards.iter().position(|c| &c.group.id == id))
+            .collect();
 
         let active_count = self
             .cards
@@ -174,15 +185,30 @@ impl Render for EffectPanel {
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
-                    .children(self.cards.iter().enumerate().map(|(idx, card)| {
+                    .children(ordered_indices.into_iter().map(|idx| {
+                        let card = &self.cards[idx];
                         let enabled = enabled_map
                             .get(&card.group.id)
                             .copied()
                             .unwrap_or(card.group.default_enabled);
+                        let mix_pct = (mix_map.get(&card.group.id).copied().unwrap_or(1.0) * 100.0)
+                            .round() as i32;
+                        let blend_label = blend_map
+                            .get(&card.group.id)
+                            .map(|s| s.to_ascii_uppercase())
+                            .unwrap_or_else(|| "NORMAL".into());
                         let group_id_toggle = card.group.id.clone();
                         let group_id_reset = card.group.id.clone();
+                        let group_id_up = card.group.id.clone();
+                        let group_id_down = card.group.id.clone();
+                        let group_id_blend = card.group.id.clone();
+                        let group_id_mix = card.group.id.clone();
                         let model_toggle = self.model.clone();
                         let model_reset = self.model.clone();
+                        let model_up = self.model.clone();
+                        let model_down = self.model.clone();
+                        let model_blend = self.model.clone();
+                        let model_mix = self.model.clone();
 
                         div()
                             .flex()
@@ -255,6 +281,54 @@ impl Render for EffectPanel {
                                     )
                                     .child(
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(2.0))
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!("group-up-{idx}")))
+                                                    .px(px(3.0))
+                                                    .py(px(1.0))
+                                                    .border_1()
+                                                    .border_color(theme::border())
+                                                    .text_size(px(9.0))
+                                                    .text_color(theme::muted_fg())
+                                                    .cursor_pointer()
+                                                    .hover(|s| {
+                                                        s.border_color(theme::primary())
+                                                            .text_color(theme::fg())
+                                                    })
+                                                    .on_click(move |_ev, _window, cx| {
+                                                        model_up.update(cx, |m, cx| {
+                                                            m.move_group(&group_id_up, -1, cx);
+                                                        });
+                                                    })
+                                                    .child("^"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(SharedString::from(format!("group-dn-{idx}")))
+                                                    .px(px(3.0))
+                                                    .py(px(1.0))
+                                                    .border_1()
+                                                    .border_color(theme::border())
+                                                    .text_size(px(9.0))
+                                                    .text_color(theme::muted_fg())
+                                                    .cursor_pointer()
+                                                    .hover(|s| {
+                                                        s.border_color(theme::primary())
+                                                            .text_color(theme::fg())
+                                                    })
+                                                    .on_click(move |_ev, _window, cx| {
+                                                        model_down.update(cx, |m, cx| {
+                                                            m.move_group(&group_id_down, 1, cx);
+                                                        });
+                                                    })
+                                                    .child("v"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
                                             .id(SharedString::from(format!("group-reset-{idx}")))
                                             .px(px(5.0))
                                             .py(px(2.0))
@@ -296,6 +370,78 @@ impl Render for EffectPanel {
                                         .pt(px(4.0))
                                         .border_t_2()
                                         .border_color(theme::border_subtle())
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .gap(px(6.0))
+                                                .py(px(4.0))
+                                                .mb(px(2.0))
+                                                .border_b_1()
+                                                .border_color(theme::border_subtle())
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "group-blend-{idx}"
+                                                        )))
+                                                        .px(px(5.0))
+                                                        .py(px(2.0))
+                                                        .border_1()
+                                                        .border_color(theme::border())
+                                                        .bg(theme::bg())
+                                                        .text_size(px(9.0))
+                                                        .text_color(theme::secondary())
+                                                        .cursor_pointer()
+                                                        .hover(|s| {
+                                                            s.border_color(theme::primary())
+                                                                .text_color(theme::fg())
+                                                        })
+                                                        .on_click(move |_ev, _window, cx| {
+                                                            model_blend.update(cx, |m, cx| {
+                                                                m.cycle_group_blend(
+                                                                    &group_id_blend,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        })
+                                                        .child(format!("BLEND: {blend_label}")),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "group-mix-{idx}"
+                                                        )))
+                                                        .px(px(5.0))
+                                                        .py(px(2.0))
+                                                        .border_1()
+                                                        .border_color(theme::border())
+                                                        .bg(theme::bg())
+                                                        .text_size(px(9.0))
+                                                        .text_color(theme::info())
+                                                        .cursor_pointer()
+                                                        .hover(|s| {
+                                                            s.border_color(theme::primary())
+                                                                .text_color(theme::fg())
+                                                        })
+                                                        .on_click(move |_ev, _window, cx| {
+                                                            let next = match mix_pct {
+                                                                100 => 0.75,
+                                                                75 => 0.5,
+                                                                50 => 0.25,
+                                                                _ => 1.0,
+                                                            };
+                                                            model_mix.update(cx, |m, cx| {
+                                                                m.set_group_mix(
+                                                                    &group_id_mix,
+                                                                    next,
+                                                                    cx,
+                                                                );
+                                                            });
+                                                        })
+                                                        .child(format!("MIX: {mix_pct}%")),
+                                                ),
+                                        )
                                         .children(
                                             card.regular
                                                 .iter()

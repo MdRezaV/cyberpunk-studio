@@ -10,6 +10,9 @@ pub enum OutputFormat {
     Png,
     Jpeg,
     WebP,
+    Tiff,
+    Bmp,
+    Gif,
 }
 
 impl OutputFormat {
@@ -20,10 +23,12 @@ impl OutputFormat {
             "png" => Some(OutputFormat::Png),
             "jpg" | "jpeg" => Some(OutputFormat::Jpeg),
             "webp" => Some(OutputFormat::WebP),
+            "tif" | "tiff" => Some(OutputFormat::Tiff),
+            "bmp" => Some(OutputFormat::Bmp),
+            "gif" => Some(OutputFormat::Gif),
             _ => None,
         }
     }
-
 }
 
 /// Errors raised while writing an image.
@@ -115,7 +120,92 @@ pub fn encode(
             }
             Ok(bytes)
         }
+        OutputFormat::Tiff => {
+            let mut bytes = Vec::new();
+            image::codecs::tiff::TiffEncoder::new(Cursor::new(&mut bytes))
+                .write_image(
+                    image.as_raw(),
+                    image.width(),
+                    image.height(),
+                    image::ExtendedColorType::Rgb8,
+                )
+                .map_err(|error| ExportError::Encode(error.to_string()))?;
+            Ok(bytes)
+        }
+        OutputFormat::Bmp => {
+            let mut bytes = Vec::new();
+            image::codecs::bmp::BmpEncoder::new(&mut bytes)
+                .write_image(
+                    image.as_raw(),
+                    image.width(),
+                    image.height(),
+                    image::ExtendedColorType::Rgb8,
+                )
+                .map_err(|error| ExportError::Encode(error.to_string()))?;
+            Ok(bytes)
+        }
+        OutputFormat::Gif => {
+            let mut bytes = Vec::new();
+            {
+                let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut bytes, 10);
+                let rgba = image::RgbaImage::from_fn(image.width(), image.height(), |x, y| {
+                    let px = image.get_pixel(x, y);
+                    image::Rgba([px[0], px[1], px[2], 255])
+                });
+                encoder
+                    .encode_frame(image::Frame::new(rgba))
+                    .map_err(|error| ExportError::Encode(error.to_string()))?;
+            }
+            Ok(bytes)
+        }
     }
+}
+
+/// Encode an animated looping GIF from multiple frames with deterministic seed progression.
+pub fn encode_gif_loop(
+    source: &RgbImage,
+    state: &cyberpunk_engine::params::StudioState,
+    frames: u32,
+    fps: u32,
+) -> Result<Vec<u8>, ExportError> {
+    let frames = frames.clamp(2, 60);
+    let delay = image::Delay::from_saturating_duration(std::time::Duration::from_millis(
+        (1000 / fps.max(1)) as u64,
+    ));
+    let base_seed = cyberpunk_engine::pipeline::seed_for(state);
+    let base_params = cyberpunk_engine::pipeline::EngineParams::from_state(state);
+
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = image::codecs::gif::GifEncoder::new_with_speed(&mut bytes, 10);
+        encoder
+            .set_repeat(image::codecs::gif::Repeat::Infinite)
+            .map_err(|error| ExportError::Encode(error.to_string()))?;
+        for i in 0..frames {
+            let phase = (i as f32 / frames as f32) * std::f32::consts::TAU;
+            let pulse = 0.5 + 0.5 * phase.sin();
+            let mut p = base_params.clone();
+            if p.glitch > 0.0 {
+                p.glitch = (p.glitch * (0.65 + 0.7 * pulse)).clamp(0.0, 1.0);
+            }
+            if p.vhs_tracking > 0.0 {
+                p.vhs_tracking = (p.vhs_tracking * (0.7 + 0.6 * pulse)).clamp(0.0, 1.0);
+            }
+            let rendered = cyberpunk_engine::pipeline::process(
+                source,
+                &p,
+                base_seed.wrapping_add((i as u64).wrapping_mul(0x9E37_79B9)),
+            );
+            let rgba = image::RgbaImage::from_fn(rendered.width(), rendered.height(), |x, y| {
+                let px = rendered.get_pixel(x, y);
+                image::Rgba([px[0], px[1], px[2], 255])
+            });
+            encoder
+                .encode_frame(image::Frame::from_parts(rgba, 0, 0, delay))
+                .map_err(|error| ExportError::Encode(error.to_string()))?;
+        }
+    }
+    Ok(bytes)
 }
 
 /// Write the bytes to disk atomically.

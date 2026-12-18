@@ -1,8 +1,9 @@
 //! The top toolbar: file actions, undo/redo, comparison mode, zoom, quality, focus.
 
 use crate::actions::{
-    ExportImage, OpenImage, Redo, SavePreset, ToggleFocus, Undo, ViewOriginal, ViewProcessed,
-    ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
+    ExportImage, OpenImage, RandomizeEffects, Redo, SavePreset, ToggleEyedropper, ToggleFocus,
+    ToggleHistogram, Undo, ViewOriginal, ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit,
+    ZoomIn, ZoomOut,
 };
 use crate::state::StudioModel;
 use crate::theme;
@@ -81,10 +82,16 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
     let can_redo = !m.future.is_empty();
     let mode = m.view.mode.clone();
     let focus = m.view.focus;
+    let eyedropper = m.eyedropper;
+    let show_histogram = m.show_histogram;
+    let has_a = m.snapshot_a.is_some();
+    let has_b = m.snapshot_b.is_some();
     let zoom_pct = ((if m.view.fit { 1.0 } else { m.view.zoom }) * 100.0).round() as i32;
     let max_size = m.settings.preview_max_size;
 
     let model_for_quality = model.clone();
+    let model_for_a = model.clone();
+    let model_for_b = model.clone();
 
     div()
         .flex()
@@ -279,6 +286,64 @@ pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement
                 )),
         )
         .child(div().flex_1())
+        // Creative tools: A/B snapshots, Mutate, Eyedropper, Histogram
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(toolbar_btn(
+                    "tb-snap-a",
+                    if has_a { "A*" } else { "A" },
+                    !has_image,
+                    has_a,
+                    false,
+                    move |_window, cx| {
+                        model_for_a.update(cx, |m, cx| m.load_snapshot_a(cx));
+                    },
+                ))
+                .child(toolbar_btn(
+                    "tb-snap-b",
+                    if has_b { "B*" } else { "B" },
+                    !has_image,
+                    has_b,
+                    false,
+                    move |_window, cx| {
+                        model_for_b.update(cx, |m, cx| m.load_snapshot_b(cx));
+                    },
+                ))
+                .child(toolbar_btn(
+                    "tb-mutate",
+                    "Mutate",
+                    !has_image,
+                    false,
+                    false,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(RandomizeEffects), cx);
+                    },
+                ))
+                .child(toolbar_btn(
+                    "tb-dropper",
+                    "Pick",
+                    !has_image,
+                    eyedropper,
+                    false,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(ToggleEyedropper), cx);
+                    },
+                ))
+                .child(toolbar_btn(
+                    "tb-hist",
+                    "Hist",
+                    !has_image,
+                    show_histogram,
+                    false,
+                    |window, cx| {
+                        window.dispatch_action(Box::new(ToggleHistogram), cx);
+                    },
+                )),
+        )
+        .child(separator())
         // Preview quality
         .child(
             div()

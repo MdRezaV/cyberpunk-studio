@@ -271,6 +271,111 @@ fn group(
 pub fn param_groups() -> Vec<EffectGroup> {
     vec![
         group(
+            "transform",
+            "Crop & Transform",
+            "Non-destructive crop, flip, and 90-degree rotation.",
+            "transform",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("transform_rotate", "Rotate", ParamKind::Enum, "transform")
+                    .choices(&["0", "90", "180", "270"])
+                    .default("0")
+                    .neutral("0")
+                    .desc("Rotate the image clockwise in 90-degree increments.")
+                    .target("transform(img, rotate)"),
+                ParamSpec::new("transform_flip_h", "Flip Horizontal", ParamKind::Bool, "transform")
+                    .default(false)
+                    .neutral(false)
+                    .desc("Mirror the image left-to-right.")
+                    .target("transform(img, flip_h)"),
+                ParamSpec::new("transform_flip_v", "Flip Vertical", ParamKind::Bool, "transform")
+                    .default(false)
+                    .neutral(false)
+                    .desc("Mirror the image top-to-bottom.")
+                    .target("transform(img, flip_v)"),
+                ParamSpec::new("crop_left", "Crop Left (%)", ParamKind::Float, "transform")
+                    .range(0.0, 45.0, 0.5)
+                    .decimals(1)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Percentage trimmed from the left edge.")
+                    .target("transform(img, crop_left)"),
+                ParamSpec::new("crop_right", "Crop Right (%)", ParamKind::Float, "transform")
+                    .range(0.0, 45.0, 0.5)
+                    .decimals(1)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Percentage trimmed from the right edge.")
+                    .target("transform(img, crop_right)"),
+                ParamSpec::new("crop_top", "Crop Top (%)", ParamKind::Float, "transform")
+                    .range(0.0, 45.0, 0.5)
+                    .decimals(1)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Percentage trimmed from the top edge.")
+                    .target("transform(img, crop_top)"),
+                ParamSpec::new("crop_bottom", "Crop Bottom (%)", ParamKind::Float, "transform")
+                    .range(0.0, 45.0, 0.5)
+                    .decimals(1)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Percentage trimmed from the bottom edge.")
+                    .target("transform(img, crop_bottom)"),
+            ],
+        ),
+        group(
+            "tone",
+            "Tone & Balance",
+            "Exposure, contrast, gamma, temperature, and tint adjustments.",
+            "tone",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("tone_exposure", "Exposure", ParamKind::Float, "tone")
+                    .range(-2.0, 2.0, 0.05)
+                    .decimals(2)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .desc("Exposure offset in stops.")
+                    .target("tone(img, exposure)"),
+                ParamSpec::new("tone_contrast", "Contrast", ParamKind::Float, "tone")
+                    .range(0.2, 2.5, 0.02)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(1.0)
+                    .desc("Linear contrast multiplier around mid-gray.")
+                    .target("tone(img, contrast)"),
+                ParamSpec::new("tone_gamma", "Gamma", ParamKind::Float, "tone")
+                    .range(0.3, 2.5, 0.02)
+                    .decimals(2)
+                    .default(1.0)
+                    .neutral(1.0)
+                    .desc("Midtone gamma curve.")
+                    .target("tone(img, gamma)"),
+                ParamSpec::new("tone_temperature", "Temperature", ParamKind::Float, "tone")
+                    .range(-1.0, 1.0, 0.02)
+                    .decimals(2)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Shift cool (blue) to warm (amber).")
+                    .target("tone(img, temperature)"),
+                ParamSpec::new("tone_tint", "Tint", ParamKind::Float, "tone")
+                    .range(-1.0, 1.0, 0.02)
+                    .decimals(2)
+                    .default(0.0)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Shift green to magenta.")
+                    .target("tone(img, tint)"),
+            ],
+        ),
+        group(
             "color",
             "Color & Saturation",
             "Global color grading of the image.",
@@ -973,6 +1078,216 @@ pub fn param_groups() -> Vec<EffectGroup> {
                 )
                 .target("apply_luminance_gradient_map(img, gradient_map)")],
         ),
+        group(
+            "crt",
+            "CRT Tube",
+            "Barrel curvature, RGB phosphor mask, and rounded bezel corners.",
+            "crt",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("crt_curvature", "Curvature", ParamKind::Float, "crt")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .default(0.25)
+                    .neutral(0.0)
+                    .desc("Barrel distortion amount simulating curved glass.")
+                    .target("crt(img, curvature)"),
+                ParamSpec::new("crt_mask", "Phosphor Mask", ParamKind::Enum, "crt")
+                    .choices(&["none", "grille", "shadow", "slot"])
+                    .default("grille")
+                    .neutral("none")
+                    .desc("Subpixel mask geometry: aperture grille, shadow mask, or slot mask.")
+                    .target("crt(img, mask)"),
+                ParamSpec::new("crt_mask_strength", "Mask Strength", ParamKind::Float, "crt")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .default(0.35)
+                    .neutral(0.0)
+                    .desc("Strength of the RGB phosphor pattern.")
+                    .target("crt(img, mask_strength)"),
+                ParamSpec::new("crt_corner_radius", "Corner Radius", ParamKind::Float, "crt")
+                    .range(0.0, 0.35, 0.01)
+                    .decimals(2)
+                    .default(0.06)
+                    .neutral(0.0)
+                    .advanced()
+                    .desc("Rounded bezel corner falloff.")
+                    .target("crt(img, corner_radius)"),
+                ParamSpec::new("crt_brightness", "Brightness", ParamKind::Float, "crt")
+                    .range(0.5, 1.8, 0.02)
+                    .decimals(2)
+                    .default(1.15)
+                    .neutral(1.0)
+                    .advanced()
+                    .desc("Compensates for darkening caused by the phosphor mask.")
+                    .target("crt(img, brightness)"),
+            ],
+        ),
+        group(
+            "anamorphic",
+            "Anamorphic Flare",
+            "Horizontal lens flare streaks radiating from bright highlights.",
+            "anamorphic",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("anamorphic_threshold", "Threshold", ParamKind::Int, "anamorphic")
+                    .range(0.0, 255.0, 1.0)
+                    .default(205)
+                    .neutral(255)
+                    .desc("Luminance threshold above which highlights emit streaks.")
+                    .target("anamorphic(img, threshold)"),
+                ParamSpec::new("anamorphic_length", "Length", ParamKind::Int, "anamorphic")
+                    .range(4.0, 256.0, 1.0)
+                    .default(48)
+                    .neutral(4)
+                    .desc("Horizontal decay length of the flare streak in pixels.")
+                    .target("anamorphic(img, length)"),
+                ParamSpec::new("anamorphic_intensity", "Intensity", ParamKind::Float, "anamorphic")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .default(0.75)
+                    .neutral(0.0)
+                    .desc("Strength of the screen-blended flare.")
+                    .target("anamorphic(img, intensity)"),
+                ParamSpec::new("anamorphic_tint", "Tint", ParamKind::Hex, "anamorphic")
+                    .default("38e8ff")
+                    .neutral("ffffff")
+                    .desc("Hex color tint for the horizontal flare.")
+                    .target("anamorphic(img, tint)"),
+            ],
+        ),
+        group(
+            "blueprint",
+            "Blueprint Contour",
+            "Technical Sobel wireframe and schematic contour rendering.",
+            "blueprint",
+            "cyan",
+            false,
+            vec![
+                ParamSpec::new("blueprint_threshold", "Threshold", ParamKind::Int, "blueprint")
+                    .range(5.0, 220.0, 1.0)
+                    .default(48)
+                    .neutral(255)
+                    .desc("Edge sensitivity threshold.")
+                    .target("blueprint(img, threshold)"),
+                ParamSpec::new("blueprint_thickness", "Thickness", ParamKind::Int, "blueprint")
+                    .range(1.0, 4.0, 1.0)
+                    .default(1)
+                    .neutral(1)
+                    .desc("Dilation thickness of contour lines.")
+                    .target("blueprint(img, thickness)"),
+                ParamSpec::new("blueprint_line_color", "Line Color", ParamKind::Hex, "blueprint")
+                    .default("66e6ff")
+                    .neutral("ffffff")
+                    .desc("Color of the contour lines.")
+                    .target("blueprint(img, line_color)"),
+                ParamSpec::new("blueprint_bg_color", "Paper Color", ParamKind::Hex, "blueprint")
+                    .default("0a1e3d")
+                    .neutral("000000")
+                    .desc("Blueprint background color when overlay is off.")
+                    .target("blueprint(img, bg_color)"),
+                ParamSpec::new("blueprint_overlay", "Overlay Mode", ParamKind::Bool, "blueprint")
+                    .default(false)
+                    .neutral(false)
+                    .desc("Draw wireframe contours on top of the source image.")
+                    .target("blueprint(img, overlay)"),
+            ],
+        ),
+        group(
+            "datamosh",
+            "Datamosh",
+            "Macroblock displacement and horizontal chroma subsampling bleed.",
+            "datamosh",
+            "pink",
+            false,
+            vec![
+                ParamSpec::new("datamosh_block_size", "Block Size", ParamKind::Int, "datamosh")
+                    .range(4.0, 64.0, 1.0)
+                    .default(16)
+                    .neutral(16)
+                    .desc("Square macroblock size in pixels.")
+                    .target("datamosh(img, block_size)"),
+                ParamSpec::new("datamosh_shift", "Shift Amount", ParamKind::Int, "datamosh")
+                    .range(0.0, 128.0, 1.0)
+                    .default(24)
+                    .neutral(0)
+                    .desc("Maximum pixel displacement per corrupted block.")
+                    .target("datamosh(img, shift_amount)"),
+                ParamSpec::new("datamosh_prob", "Corruption", ParamKind::Float, "datamosh")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .default(0.25)
+                    .neutral(0.0)
+                    .desc("Probability each macroblock is displaced or smeared.")
+                    .target("datamosh(img, shift_prob)"),
+                ParamSpec::new("datamosh_bleed", "Chroma Bleed", ParamKind::Float, "datamosh")
+                    .range(0.0, 1.0, 0.01)
+                    .decimals(2)
+                    .default(0.5)
+                    .neutral(0.0)
+                    .desc("Horizontal chroma subsampling smear strength.")
+                    .target("datamosh(img, chroma_bleed)"),
+                ParamSpec::new("datamosh_seed", "Seed", ParamKind::Int, "datamosh")
+                    .range(1.0, 1000.0, 1.0)
+                    .default(1)
+                    .neutral(1)
+                    .advanced()
+                    .desc("Random seed for block displacement pattern.")
+                    .target("datamosh(img, seed)"),
+            ],
+        ),
+        group(
+            "ansi_art",
+            "Braille & ANSI",
+            "Reconstruct the image as Braille dots, shade blocks, or half-blocks.",
+            "ansi_art",
+            "green",
+            false,
+            vec![
+                ParamSpec::new("ansi_mode", "Style", ParamKind::Enum, "ansi_art")
+                    .choices(&["braille", "blocks", "halfblock"])
+                    .default("braille")
+                    .neutral("braille")
+                    .desc("Cell rendering style: braille dot matrix, bayer shade blocks, or half-blocks.")
+                    .target("ansi_art(img, mode)"),
+                ParamSpec::new("ansi_cell_size", "Cell Size", ParamKind::Int, "ansi_art")
+                    .range(4.0, 32.0, 1.0)
+                    .default(10)
+                    .neutral(10)
+                    .desc("Cell width in pixels.")
+                    .target("ansi_art(img, cell_size)"),
+                ParamSpec::new("ansi_threshold", "Threshold", ParamKind::Int, "ansi_art")
+                    .range(0.0, 255.0, 1.0)
+                    .default(120)
+                    .neutral(120)
+                    .desc("Luminance cutoff for dot/glyph activation.")
+                    .target("ansi_art(img, threshold)"),
+                ParamSpec::new("ansi_color", "Preserve Color", ParamKind::Bool, "ansi_art")
+                    .default(true)
+                    .neutral(true)
+                    .desc("Keep cell colors instead of monochrome ink.")
+                    .target("ansi_art(img, color)"),
+                ParamSpec::new("ansi_invert", "Invert", ParamKind::Bool, "ansi_art")
+                    .default(false)
+                    .neutral(false)
+                    .desc("Invert light/dark dot mapping.")
+                    .target("ansi_art(img, invert)"),
+                ParamSpec::new("ansi_ink", "Ink Color", ParamKind::Hex, "ansi_art")
+                    .default("6cff8f")
+                    .neutral("6cff8f")
+                    .advanced()
+                    .desc("Foreground color in monochrome mode.")
+                    .target("ansi_art(img, ink_color)"),
+                ParamSpec::new("ansi_bg", "Background", ParamKind::Hex, "ansi_art")
+                    .default("0a0c10")
+                    .neutral("0a0c10")
+                    .advanced()
+                    .desc("Background color behind glyphs.")
+                    .target("ansi_art(img, bg_color)"),
+            ],
+        ),
     ]
 }
 
@@ -983,7 +1298,45 @@ pub struct StudioState {
     pub values: BTreeMap<String, Value>,
     /// Group id -> enabled.
     pub enabled: BTreeMap<String, bool>,
+    /// Custom pipeline order of group ids (empty means schema default order).
+    #[serde(default)]
+    pub order: Vec<String>,
+    /// Per-group opacity mix (0.0 - 1.0, default 1.0).
+    #[serde(default)]
+    pub mix: BTreeMap<String, f32>,
+    /// Per-group blend mode (`normal`, `screen`, `overlay`, `multiply`, `difference`).
+    #[serde(default)]
+    pub blend: BTreeMap<String, String>,
 }
+
+/// The canonical default processing order of effect groups in the pipeline.
+pub const DEFAULT_PIPELINE_ORDER: &[&str] = &[
+    "transform",
+    "tone",
+    "color",
+    "posterize",
+    "pixelate",
+    "irregular_pixels",
+    "quantize",
+    "typewriter",
+    "chromatic",
+    "glitch",
+    "noise",
+    "datamosh",
+    "neon",
+    "blueprint",
+    "scanlines",
+    "vignette",
+    "vhs",
+    "crt",
+    "halftone",
+    "ansi_art",
+    "bloom",
+    "anamorphic",
+    "pixelsort",
+    "color_theme",
+    "gradient",
+];
 
 impl StudioState {
     /// The pristine default state (every parameter + every group).
@@ -996,7 +1349,81 @@ impl StudioState {
                 values.insert(spec.key.clone(), spec.default.clone());
             }
         }
-        Self { values, enabled }
+        let order = DEFAULT_PIPELINE_ORDER
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        Self {
+            values,
+            enabled,
+            order,
+            mix: BTreeMap::new(),
+            blend: BTreeMap::new(),
+        }
+    }
+
+    /// Return the effective ordered list of group IDs, containing every schema group exactly once.
+    pub fn effective_order(&self) -> Vec<String> {
+        let all: Vec<String> = DEFAULT_PIPELINE_ORDER
+            .iter()
+            .map(|id| id.to_string())
+            .collect();
+        let mut out = Vec::with_capacity(all.len());
+        for id in &self.order {
+            if all.iter().any(|g| g == id) && !out.iter().any(|g| g == id) {
+                out.push(id.clone());
+            }
+        }
+        for id in all {
+            if !out.iter().any(|g| g == &id) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// Move a group up (`delta = -1`) or down (`delta = 1`) in the stack.
+    pub fn move_group(&mut self, group_id: &str, delta: isize) -> bool {
+        let mut ord = self.effective_order();
+        let Some(pos) = ord.iter().position(|id| id == group_id) else {
+            return false;
+        };
+        let target = pos as isize + delta;
+        if target < 0 || target >= ord.len() as isize {
+            return false;
+        }
+        ord.swap(pos, target as usize);
+        self.order = ord;
+        true
+    }
+
+    pub fn group_mix(&self, group_id: &str) -> f32 {
+        self.mix.get(group_id).copied().unwrap_or(1.0).clamp(0.0, 1.0)
+    }
+
+    pub fn set_group_mix(&mut self, group_id: &str, mix: f32) {
+        let clamped = mix.clamp(0.0, 1.0);
+        if (clamped - 1.0).abs() < 1e-4 {
+            self.mix.remove(group_id);
+        } else {
+            self.mix.insert(group_id.to_string(), clamped);
+        }
+    }
+
+    pub fn group_blend(&self, group_id: &str) -> &str {
+        self.blend
+            .get(group_id)
+            .map(|s| s.as_str())
+            .unwrap_or("normal")
+    }
+
+    pub fn set_group_blend(&mut self, group_id: &str, mode: &str) {
+        let norm = mode.trim().to_ascii_lowercase();
+        if norm.is_empty() || norm == "normal" {
+            self.blend.remove(group_id);
+        } else {
+            self.blend.insert(group_id.to_string(), norm);
+        }
     }
 
     pub fn get(&self, key: &str) -> Option<&Value> {
@@ -1048,7 +1475,25 @@ impl StudioState {
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
             .collect();
-        format!("{}|{}", values.join(","), enabled.join(","))
+        let order = self.effective_order().join(",");
+        let mix: Vec<String> = self
+            .mix
+            .iter()
+            .map(|(k, v)| format!("{k}={v:.3}"))
+            .collect();
+        let blend: Vec<String> = self
+            .blend
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect();
+        format!(
+            "{}|{}|{}|{}|{}",
+            values.join(","),
+            enabled.join(","),
+            order,
+            mix.join(","),
+            blend.join(",")
+        )
     }
 
     /// JSON payload including the schema tag.
@@ -1073,6 +1518,34 @@ impl StudioState {
                     .collect(),
             ),
         );
+        if !self.order.is_empty() {
+            root.insert(
+                "order".into(),
+                Json::Array(self.order.iter().cloned().map(Json::String).collect()),
+            );
+        }
+        if !self.mix.is_empty() {
+            root.insert(
+                "mix".into(),
+                Json::Object(
+                    self.mix
+                        .iter()
+                        .map(|(k, v)| (k.clone(), Json::from(*v as f64)))
+                        .collect(),
+                ),
+            );
+        }
+        if !self.blend.is_empty() {
+            root.insert(
+                "blend".into(),
+                Json::Object(
+                    self.blend
+                        .iter()
+                        .map(|(k, v)| (k.clone(), Json::String(v.clone())))
+                        .collect(),
+                ),
+            );
+        }
         Json::Object(root)
     }
 
@@ -1095,6 +1568,30 @@ impl StudioState {
                 if param_groups().iter().any(|g| &g.id == group_id) {
                     base.enabled
                         .insert(group_id.clone(), flag.as_bool().unwrap_or(false));
+                }
+            }
+        }
+        if let Some(Json::Array(order)) = root.get("order") {
+            let parsed: Vec<String> = order
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .filter(|id| param_groups().iter().any(|g| &g.id == id))
+                .collect();
+            if !parsed.is_empty() {
+                base.order = parsed;
+            }
+        }
+        if let Some(Json::Object(mix)) = root.get("mix") {
+            for (group_id, val) in mix {
+                if let Some(f) = val.as_f64() {
+                    base.set_group_mix(group_id, f as f32);
+                }
+            }
+        }
+        if let Some(Json::Object(blend)) = root.get("blend") {
+            for (group_id, val) in blend {
+                if let Some(s) = val.as_str() {
+                    base.set_group_blend(group_id, s);
                 }
             }
         }
@@ -1241,7 +1738,9 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
         if let Some(enabled) = raw.as_bool() {
             if matches!(
                 key.as_str(),
-                "color"
+                "transform"
+                    | "tone"
+                    | "color"
                     | "color_theme"
                     | "posterize"
                     | "pixelate"
@@ -1259,6 +1758,11 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                     | "bloom"
                     | "pixelsort"
                     | "gradient"
+                    | "crt"
+                    | "anamorphic"
+                    | "blueprint"
+                    | "datamosh"
+                    | "ansi_art"
             ) {
                 state.set_enabled(key, enabled);
                 continue;
@@ -1333,7 +1837,9 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                 state.set(other, coerced.clone());
                 if matches!(
                     spec.group.as_str(),
-                    "posterize"
+                    "transform"
+                        | "tone"
+                        | "posterize"
                         | "color_theme"
                         | "irregular_pixels"
                         | "typewriter"
@@ -1342,6 +1848,11 @@ pub fn apply_preset(state: &mut StudioState, preset: &Json) {
                         | "gradient"
                         | "bloom"
                         | "pixelsort"
+                        | "crt"
+                        | "anamorphic"
+                        | "blueprint"
+                        | "datamosh"
+                        | "ansi_art"
                 ) {
                     state.set_enabled(&spec.group, !coerced.is_none());
                 }

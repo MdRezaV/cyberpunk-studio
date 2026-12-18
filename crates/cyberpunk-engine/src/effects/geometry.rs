@@ -5,6 +5,70 @@ use image::imageops::FilterType;
 use image::RgbImage;
 use rayon::prelude::*;
 
+/// Non-destructive geometry transform: crop, rotate, flip.
+#[derive(Clone, Debug)]
+pub struct TransformConfig {
+    /// Rotation in degrees: 0, 90, 180, or 270.
+    pub rotate: u32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Crop percentages from each edge (0.0 - 45.0).
+    pub crop_left: f32,
+    pub crop_top: f32,
+    pub crop_right: f32,
+    pub crop_bottom: f32,
+}
+
+impl Default for TransformConfig {
+    fn default() -> Self {
+        Self {
+            rotate: 0,
+            flip_h: false,
+            flip_v: false,
+            crop_left: 0.0,
+            crop_top: 0.0,
+            crop_right: 0.0,
+            crop_bottom: 0.0,
+        }
+    }
+}
+
+/// Apply crop, flip, and 90-degree rotation to `image`.
+pub fn transform(image: &RgbImage, config: &TransformConfig) -> RgbImage {
+    let (w, h) = image.dimensions();
+    if w == 0 || h == 0 {
+        return image.clone();
+    }
+
+    let left_pct = config.crop_left.clamp(0.0, 45.0) / 100.0;
+    let right_pct = config.crop_right.clamp(0.0, 45.0) / 100.0;
+    let top_pct = config.crop_top.clamp(0.0, 45.0) / 100.0;
+    let bottom_pct = config.crop_bottom.clamp(0.0, 45.0) / 100.0;
+
+    let mut img = if left_pct > 0.0 || right_pct > 0.0 || top_pct > 0.0 || bottom_pct > 0.0 {
+        let x0 = ((w as f32 * left_pct).round() as u32).min(w - 1);
+        let y0 = ((h as f32 * top_pct).round() as u32).min(h - 1);
+        let x1 = (w as f32 * (1.0 - right_pct)).round().clamp((x0 + 1) as f32, w as f32) as u32;
+        let y1 = (h as f32 * (1.0 - bottom_pct)).round().clamp((y0 + 1) as f32, h as f32) as u32;
+        image::imageops::crop_imm(image, x0, y0, x1 - x0, y1 - y0).to_image()
+    } else {
+        image.clone()
+    };
+
+    if config.flip_h {
+        image::imageops::flip_horizontal_in_place(&mut img);
+    }
+    if config.flip_v {
+        image::imageops::flip_vertical_in_place(&mut img);
+    }
+    match config.rotate % 360 {
+        90 => image::imageops::rotate90(&img),
+        180 => image::imageops::rotate180(&img),
+        270 => image::imageops::rotate270(&img),
+        _ => img,
+    }
+}
+
 /// Pixelate the image by downscaling and upscaling with nearest neighbour.
 pub fn pixelate(image: &RgbImage, block: u32) -> RgbImage {
     let block = block.max(1);

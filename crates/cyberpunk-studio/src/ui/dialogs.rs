@@ -1,6 +1,6 @@
 //! Modal dialogs: Save/Rename Preset and Export Image.
 
-use crate::backend::export_image_in;
+use crate::backend::{export_gif_loop_in, export_image_in};
 use crate::state::StudioModel;
 use crate::theme;
 use crate::ui::param_control::render_switch;
@@ -225,14 +225,20 @@ enum ExportFormatKind {
     Png,
     Jpeg,
     Webp,
+    Tiff,
+    Bmp,
+    GifLoop,
 }
 
 impl ExportFormatKind {
     fn label(self) -> &'static str {
         match self {
-            Self::Png => "PNG (lossless)",
+            Self::Png => "PNG",
             Self::Jpeg => "JPEG",
             Self::Webp => "WebP",
+            Self::Tiff => "TIFF",
+            Self::Bmp => "BMP",
+            Self::GifLoop => "GIF Loop",
         }
     }
 
@@ -241,6 +247,9 @@ impl ExportFormatKind {
             Self::Png => "png",
             Self::Jpeg => "jpg",
             Self::Webp => "webp",
+            Self::Tiff => "tiff",
+            Self::Bmp => "bmp",
+            Self::GifLoop => "gif",
         }
     }
 }
@@ -352,12 +361,17 @@ impl ExportDialog {
         };
         let model = self.model.clone();
 
+        let format_kind = self.format;
         cx.spawn(async move |this, cx| {
             let path_clone = path.clone();
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    export_image_in(&backend, &state_json, &path_clone, quality, preserve_exif)
+                    if format_kind == ExportFormatKind::GifLoop {
+                        export_gif_loop_in(&backend, &state_json, &path_clone, 12, 10)
+                    } else {
+                        export_image_in(&backend, &state_json, &path_clone, quality, preserve_exif)
+                    }
                 })
                 .await;
 
@@ -463,11 +477,14 @@ impl Render for ExportDialog {
                                     .child("Format"),
                             )
                             .child(
-                                div().flex().gap(px(6.0)).children(
+                                div().flex().flex_wrap().gap(px(6.0)).children(
                                     [
                                         ExportFormatKind::Png,
                                         ExportFormatKind::Jpeg,
                                         ExportFormatKind::Webp,
+                                        ExportFormatKind::Tiff,
+                                        ExportFormatKind::Bmp,
+                                        ExportFormatKind::GifLoop,
                                     ]
                                     .into_iter()
                                     .enumerate()

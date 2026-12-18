@@ -32,6 +32,42 @@ pub struct PreviewPayload {
     pub duration_ms: u64,
 }
 
+/// Compact 64-bin normalized histogram for live UI display.
+#[derive(Clone, Debug)]
+pub struct HistogramBins {
+    pub r: [f32; 64],
+    pub g: [f32; 64],
+    pub b: [f32; 64],
+    pub l: [f32; 64],
+}
+
+impl HistogramBins {
+    pub fn from_image(img: &RgbImage) -> Self {
+        let (r256, g256, b256, l256) = cyberpunk_engine::histogram(img);
+        let mut r = [0f32; 64];
+        let mut g = [0f32; 64];
+        let mut b = [0f32; 64];
+        let mut l = [0f32; 64];
+        let mut max_val = 1f32;
+        for i in 0..64 {
+            for k in 0..4 {
+                r[i] += r256[i * 4 + k] as f32;
+                g[i] += g256[i * 4 + k] as f32;
+                b[i] += b256[i * 4 + k] as f32;
+                l[i] += l256[i * 4 + k] as f32;
+            }
+            max_val = max_val.max(r[i]).max(g[i]).max(b[i]).max(l[i]);
+        }
+        for i in 0..64 {
+            r[i] /= max_val;
+            g[i] /= max_val;
+            b[i] /= max_val;
+            l[i] /= max_val;
+        }
+        Self { r, g, b, l }
+    }
+}
+
 /// A rendered GPU-ready preview.
 #[derive(Clone)]
 pub struct RenderedPreview {
@@ -39,6 +75,7 @@ pub struct RenderedPreview {
     pub width: u32,
     pub height: u32,
     pub duration_ms: u64,
+    pub histogram: HistogramBins,
 }
 
 /// The result of an export.
@@ -53,6 +90,8 @@ pub struct AppState {
     pub session: Session,
     pub storage: Storage,
     pub window: std::sync::Mutex<Option<WindowState>>,
+    pub preview_cache: std::sync::Mutex<cyberpunk_engine::PipelineCache>,
+    pub last_preview_rgb: std::sync::Mutex<Option<RgbImage>>,
 }
 
 impl AppState {
@@ -61,8 +100,22 @@ impl AppState {
             session: Session::new(),
             storage,
             window: std::sync::Mutex::new(None),
+            preview_cache: std::sync::Mutex::new(cyberpunk_engine::PipelineCache::new()),
+            last_preview_rgb: std::sync::Mutex::new(None),
         }
     }
+}
+
+/// Sample a pixel from the latest rendered preview at normalized coordinates (0..=1).
+pub fn sample_preview_pixel(state: &AppState, u: f32, v: f32) -> Option<[u8; 3]> {
+    let guard = state.last_preview_rgb.lock().ok()?;
+    let img = guard.as_ref()?;
+    if img.width() == 0 || img.height() == 0 {
+        return None;
+    }
+    let x = ((u.clamp(0.0, 1.0)) * (img.width() - 1) as f32).round() as u32;
+    let y = ((v.clamp(0.0, 1.0)) * (img.height() - 1) as f32).round() as u32;
+    Some(img.get_pixel(x, y).0)
 }
 
 /// Default config directory for Cyberpunk Studio.
@@ -144,15 +197,25 @@ pub fn render_preview_gpu(
     } else {
         loaded.image.clone()
     };
-    let rendered = cyberpunk_engine::process_state(&source, studio_state);
+    let params = cyberpunk_engine::EngineParams::from_state(studio_state);
+    let seed = cyberpunk_engine::seed_for(studio_state);
+    let rendered = match state.preview_cache.lock() {
+        Ok(mut cache) => cache.process_cached(&source, &params, seed),
+        Err(_) => cyberpunk_engine::process(&source, &params, seed),
+    };
     let width = rendered.width();
     let height = rendered.height();
+    let histogram = HistogramBins::from_image(&rendered);
+    if let Ok(mut guard) = state.last_preview_rgb.lock() {
+        *guard = Some(rendered.clone());
+    }
     let image = rgb_to_render_image(&rendered);
     Ok(RenderedPreview {
         image,
         width,
         height,
         duration_ms: started.elapsed().as_millis() as u64,
+        histogram,
     })
 }
 
@@ -180,7 +243,7 @@ pub fn export_image_in(
     };
     let format = OutputFormat::from_path(path).ok_or_else(|| {
         format!(
-            "Unsupported output format: {} (expected .png, .jpg or .webp)",
+            "Unsupported output format: {} (expected .png, .jpg, .webp, .tiff, .bmp or .gif)",
             path.extension()
                 .map(|extension| extension.to_string_lossy().to_string())
                 .unwrap_or_default()
@@ -205,6 +268,28 @@ pub fn export_image_in(
     }
     let _ = state.storage.save_settings(&settings);
 
+    Ok(ExportInfo {
+        path: path.to_string_lossy().to_string(),
+        bytes: bytes.len() as u64,
+    })
+}
+
+/// Export an animated looping GIF from the open image.
+pub fn export_gif_loop_in(
+    state: &AppState,
+    studio_state: &serde_json::Value,
+    path: &Path,
+    frames: u32,
+    fps: u32,
+) -> Result<ExportInfo, String> {
+    let Some(loaded) = state.session.get() else {
+        return Err("No image is open".into());
+    };
+    let studio_state = StudioState::from_json(studio_state);
+    let source = downscale(&loaded.image, 1280);
+    let bytes = export::encode_gif_loop(&source, &studio_state, frames, fps)
+        .map_err(|error| error.to_string())?;
+    export::write_atomic(path, &bytes).map_err(|error| error.to_string())?;
     Ok(ExportInfo {
         path: path.to_string_lossy().to_string(),
         bytes: bytes.len() as u64,

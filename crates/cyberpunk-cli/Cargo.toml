@@ -1,0 +1,16 @@
+[package]
+name = "cyberpunk-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Headless batch CLI and animated GIF generator for Cyberpunk Engine"
+
+[[bin]]
+name = "cyberpunk-cli"
+path = "src/main.rs"
+
+[dependencies]
+cyberpunk-engine = { path = "../cyberpunk-engine" }
+image = { workspace = true }
+serde_json = { workspace = true }

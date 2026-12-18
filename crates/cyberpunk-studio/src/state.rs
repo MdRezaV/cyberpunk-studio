@@ -3,7 +3,7 @@
 
 use crate::backend::{
     default_config_dir, open_image_in, render_preset_thumbnail_gpu, render_preview_gpu,
-    rgb_to_render_image, AppState, ImageInfo,
+    rgb_to_render_image, sample_preview_pixel, AppState, HistogramBins, ImageInfo,
 };
 use crate::storage::{PresetInfo, SessionDocument, Settings, Storage, ViewState};
 use cyberpunk_engine::params::{StudioState, Value};
@@ -33,6 +33,12 @@ pub struct StudioModel {
     pub preview_width: u32,
     pub preview_height: u32,
     pub preview_duration_ms: u64,
+    pub histogram: Option<HistogramBins>,
+    pub show_histogram: bool,
+    pub eyedropper: bool,
+    pub last_picked_hex: Option<String>,
+    pub snapshot_a: Option<StudioState>,
+    pub snapshot_b: Option<StudioState>,
     pub rendering: bool,
 
     pub view: ViewState,
@@ -86,6 +92,12 @@ impl StudioModel {
             preview_width: 0,
             preview_height: 0,
             preview_duration_ms: 0,
+            histogram: None,
+            show_histogram: false,
+            eyedropper: false,
+            last_picked_hex: None,
+            snapshot_a: None,
+            snapshot_b: None,
             rendering: false,
 
             view,
@@ -398,6 +410,240 @@ impl StudioModel {
         cx.notify();
     }
 
+    pub fn move_group(&mut self, group_id: &str, delta: isize, cx: &mut Context<Self>) {
+        let mut next = self.state.clone();
+        if next.move_group(group_id, delta) {
+            self.push_history(None);
+            self.state = next;
+            self.status = format!("Reordered {group_id}");
+            self.schedule_preview(cx);
+            self.schedule_session_save(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn set_group_mix(&mut self, group_id: &str, mix: f32, cx: &mut Context<Self>) {
+        self.push_history(Some(&format!("mix:{group_id}")));
+        self.state.set_group_mix(group_id, mix);
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn cycle_group_blend(&mut self, group_id: &str, cx: &mut Context<Self>) {
+        let modes = ["normal", "screen", "overlay", "multiply", "difference"];
+        let current = self.state.group_blend(group_id);
+        let pos = modes.iter().position(|m| *m == current).unwrap_or(0);
+        let next = modes[(pos + 1) % modes.len()];
+        self.push_history(None);
+        self.state.set_group_blend(group_id, next);
+        self.status = format!("{group_id} blend: {next}");
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn toggle_histogram(&mut self, cx: &mut Context<Self>) {
+        self.show_histogram = !self.show_histogram;
+        cx.notify();
+    }
+
+    pub fn toggle_eyedropper(&mut self, cx: &mut Context<Self>) {
+        self.eyedropper = !self.eyedropper;
+        self.status = if self.eyedropper {
+            "Eyedropper active — click on canvas to sample color".into()
+        } else {
+            "Ready".into()
+        };
+        cx.notify();
+    }
+
+    pub fn pick_color_at(&mut self, u: f32, v: f32, cx: &mut Context<Self>) {
+        if let Some([r, g, b]) = sample_preview_pixel(&self.backend, u, v) {
+            let hex = format!("#{r:02x}{g:02x}{b:02x}");
+            self.last_picked_hex = Some(hex.clone());
+            self.status = format!("Picked {hex} (RGB {r}, {g}, {b}) — copied");
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(hex));
+            self.eyedropper = false;
+            cx.notify();
+        }
+    }
+
+    pub fn save_snapshot_a(&mut self, cx: &mut Context<Self>) {
+        self.snapshot_a = Some(self.state.clone());
+        self.status = "Saved Snapshot A".into();
+        cx.notify();
+    }
+
+    pub fn load_snapshot_a(&mut self, cx: &mut Context<Self>) {
+        if let Some(snap) = self.snapshot_a.clone() {
+            self.push_history(None);
+            self.state = snap;
+            self.status = "Loaded Snapshot A".into();
+            self.schedule_preview(cx);
+            self.schedule_session_save(cx);
+            cx.notify();
+        } else {
+            self.save_snapshot_a(cx);
+        }
+    }
+
+    pub fn save_snapshot_b(&mut self, cx: &mut Context<Self>) {
+        self.snapshot_b = Some(self.state.clone());
+        self.status = "Saved Snapshot B".into();
+        cx.notify();
+    }
+
+    pub fn load_snapshot_b(&mut self, cx: &mut Context<Self>) {
+        if let Some(snap) = self.snapshot_b.clone() {
+            self.push_history(None);
+            self.state = snap;
+            self.status = "Loaded Snapshot B".into();
+            self.schedule_preview(cx);
+            self.schedule_session_save(cx);
+            cx.notify();
+        } else {
+            self.save_snapshot_b(cx);
+        }
+    }
+
+    pub fn randomize_effects(&mut self, cx: &mut Context<Self>) {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
+            .unwrap_or(1337);
+        let pick = |s: u64, shift: u32, max: usize| -> usize {
+            let x = s.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ (shift as u64).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            (x as usize) % max.max(1)
+        };
+        let names = cyberpunk_engine::presets::builtin_names();
+        let chosen = &names[pick(seed, 1, names.len())];
+        if let Some(preset) = cyberpunk_engine::presets::builtin_preset(chosen) {
+            self.push_history(None);
+            let mut next = cyberpunk_engine::state_from_preset(&preset);
+            // Sprinkle one bonus retro effect for creative variation
+            let extras = ["crt", "anamorphic", "blueprint", "datamosh", "bloom", "scanlines"];
+            let bonus = extras[pick(seed, 2, extras.len())];
+            next.set_enabled(bonus, true);
+            if bonus == "datamosh" {
+                next.set("datamosh_seed", ((seed % 999) + 1) as i64);
+            }
+            self.state = next;
+            self.status = format!("Mutated: {chosen} + {bonus}");
+            self.schedule_preview(cx);
+            self.schedule_session_save(cx);
+            cx.notify();
+        }
+    }
+
+    pub fn paste_image_from_clipboard(&mut self, cx: &mut Context<Self>) {
+        let tmp = std::env::temp_dir().join("cyberpunk_studio_clipboard.png");
+        let got_image = std::process::Command::new("wl-paste")
+            .args(["--type", "image/png"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success() && !o.stdout.is_empty())
+            .or_else(|| {
+                std::process::Command::new("xclip")
+                    .args(["-selection", "clipboard", "-t", "image/png", "-o"])
+                    .output()
+                    .ok()
+                    .filter(|o| o.status.success() && !o.stdout.is_empty())
+            });
+        if let Some(output) = got_image {
+            if std::fs::write(&tmp, &output.stdout).is_ok() {
+                self.open_path(tmp, false, cx);
+                self.status = "Pasted image from clipboard".into();
+                cx.notify();
+                return;
+            }
+        }
+        self.status = "No PNG image found in clipboard (requires wl-paste or xclip)".into();
+        cx.notify();
+    }
+
+    pub fn copy_image_to_clipboard(&mut self, cx: &mut Context<Self>) {
+        let Some(img) = self.backend.last_preview_rgb.lock().ok().and_then(|g| g.clone()) else {
+            self.status = "No preview to copy".into();
+            cx.notify();
+            return;
+        };
+        let tmp = std::env::temp_dir().join("cyberpunk_studio_copy.png");
+        if img.save(&tmp).is_err() {
+            self.status = "Failed to encode clipboard image".into();
+            cx.notify();
+            return;
+        }
+        let copied = std::process::Command::new("wl-copy")
+            .args(["--type", "image/png"])
+            .stdin(std::process::Stdio::from(std::fs::File::open(&tmp).unwrap()))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+            || std::process::Command::new("xclip")
+                .args(["-selection", "clipboard", "-t", "image/png", "-i"])
+                .arg(&tmp)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+        self.status = if copied {
+            "Copied preview image to clipboard".into()
+        } else {
+            "Copy requires wl-copy or xclip on Linux".into()
+        };
+        cx.notify();
+    }
+
+    pub fn import_preset_file(&mut self, path: &Path, cx: &mut Context<Self>) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            self.status = "Could not read preset file".into();
+            cx.notify();
+            return;
+        };
+        let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) else {
+            self.status = "Invalid preset JSON file".into();
+            cx.notify();
+            return;
+        };
+        let name = json
+            .get("name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                path.file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("imported")
+                    .to_string()
+            });
+        let imported = if json.get("values").is_some() {
+            StudioState::from_json(&json)
+        } else {
+            cyberpunk_engine::state_from_preset(&json)
+        };
+        self.push_history(None);
+        self.state = imported;
+        self.save_preset(&name, cx);
+        self.status = format!("Imported preset: {name}");
+        self.schedule_preview(cx);
+        self.schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn export_preset_file(&mut self, name: &str, path: &Path, cx: &mut Context<Self>) {
+        let mut json = self.state.to_json();
+        if let Some(obj) = json.as_object_mut() {
+            obj.insert("name".into(), serde_json::Value::String(name.to_string()));
+        }
+        let Ok(bytes) = serde_json::to_vec_pretty(&json) else {
+            return;
+        };
+        match std::fs::write(path, bytes) {
+            Ok(_) => self.status = format!("Exported preset to {}", path.display()),
+            Err(e) => self.status = format!("Preset export failed: {e}"),
+        }
+        cx.notify();
+    }
+
     pub fn set_preview_max_size(&mut self, max_size: u32, cx: &mut Context<Self>) {
         self.settings.preview_max_size = max_size;
         let _ = self.backend.storage.save_settings(&self.settings);
@@ -465,6 +711,7 @@ impl StudioModel {
                         model.preview_width = payload.width;
                         model.preview_height = payload.height;
                         model.preview_duration_ms = payload.duration_ms;
+                        model.histogram = Some(payload.histogram);
                     }
                     Err(err) => {
                         model.status = format!("Render failed: {err}");

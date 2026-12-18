@@ -3,9 +3,10 @@
 A retro-futuristic image workstation. Pure-Rust desktop app built with **GPUI**
 and a pure-Rust image processing engine.
 
-Fifteen effects, live preview, presets, before/after comparison and full
-resolution export — rendered directly to the GPU without any webview or Node.js
-runtime.
+Twenty-five effects, reorderable stack with per-effect blend modes and opacity,
+incremental stage caching, live RGB histogram, A/B snapshots, presets,
+before/after comparison, headless batch CLI, and full-resolution or animated GIF
+export — rendered directly to the GPU without any webview or Node.js runtime.
 
 ---
 
@@ -22,9 +23,10 @@ runtime.
 
 ```bash
 cargo run -p cyberpunk-studio          # launches the GPUI desktop app
+cargo run -p cyberpunk-cli -- --help   # headless batch CLI / GIF loop generator
 cargo test --workspace                 # runs engine + studio tests
 cargo test -p cyberpunk-engine         # runs engine tests only
-cargo build --release -p cyberpunk-studio
+cargo build --release -p cyberpunk-studio -p cyberpunk-cli
 ```
 
 ---
@@ -56,10 +58,16 @@ left:
 
 **Effect stack**
 
-All 15 groups are generated from `cyberpunk-engine`'s parameter schema. Each
-group has an on/off switch and a per-group reset; every parameter has a slider,
-switch, selector, hex color, or palette control, and rarely-used knobs live in
-an *Advanced* section.
+* **Reorderable stack & blending**: All 25 effect groups are generated from
+  `cyberpunk-engine`'s parameter schema (`transform`, `tone`, `color`,
+  `color_theme`, `posterize`, `pixelate`, `irregular_pixels`, `typewriter`,
+  `quantize`, `chromatic`, `glitch`, `noise`, `neon`, `scanlines`, `vignette`,
+  `vhs`, `halftone`, `bloom`, `pixelsort`, `gradient`, `crt`, `anamorphic`,
+  `blueprint`, `datamosh`, `ansi_art`). Each group has up/down reorder buttons,
+  per-group `BLEND` mode (`normal`, `screen`, `overlay`, `multiply`,
+  `difference`), `MIX` opacity, on/off switch, and per-group reset.
+* **Stage caching**: `PipelineCache` caches intermediate buffers so tweaking
+  late effects skips earlier heavy stages.
 
 **Library**
 
@@ -72,9 +80,18 @@ an *Advanced* section.
 
 **Export**
 
-PNG, JPEG and WebP at the full resolution of the source image, rendered from the
-current parameter state. JPEG/WebP expose a quality setting, EXIF can be
+PNG, JPEG, WebP, TIFF, BMP, and animated looping **GIF** (deterministic seed +
+glitch/VHS pulse progression). JPEG/WebP expose a quality setting, EXIF can be
 preserved, and overwriting an existing file asks first.
+
+**CLI / Batch mode**
+
+```bash
+cyberpunk-cli input.png -p cyberpunk -o out.png
+cyberpunk-cli ./photos -p retro_wave -f webp -o ./out
+cyberpunk-cli input.png -p glitch_core --frames 12 --fps 10 -o loop.gif
+cyberpunk-cli --list-presets
+```
 
 ---
 
@@ -92,6 +109,10 @@ preserved, and overwriting an existing file asks first.
 | `Ctrl+0` | Fit to window |
 | `Ctrl+1` | Actual size (100%) |
 | `Ctrl++` / `Ctrl+-` | Zoom in / out |
+| `Ctrl+V` / `Ctrl+Shift+C` | Paste image / copy preview (Linux `wl-paste`/`xclip`) |
+| `I` | Toggle canvas eyedropper |
+| `H` | Toggle live RGB/Luma histogram |
+| `R` | Mutate / randomize effects |
 | `Ctrl+Shift+R` | Reset every effect |
 
 ---
@@ -104,5 +125,6 @@ cyberpunk/
 ├── rust-toolchain.toml
 └── crates/
     ├── cyberpunk-engine/   # pure Rust image engine (no UI, no I/O)
-    └── cyberpunk-studio/   # GPUI desktop app, storage, export, and tests
+    ├── cyberpunk-studio/   # GPUI desktop app, storage, export, and tests
+    └── cyberpunk-cli/      # headless batch processor & GIF loop generator
 ```

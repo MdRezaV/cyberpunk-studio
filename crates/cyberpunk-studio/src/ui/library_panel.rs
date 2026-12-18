@@ -134,25 +134,110 @@ impl Render for LibraryPanel {
                                     )
                                     .child(
                                         div()
-                                            .id("new-preset-btn")
-                                            .px(px(8.0))
-                                            .py(px(3.0))
-                                            .bg(theme::primary())
-                                            .border_2()
-                                            .border_color(theme::primary())
-                                            .shadow(theme::pixel_shadow_sm())
-                                            .text_size(px(10.0))
-                                            .font_weight(gpui::FontWeight::BOLD)
-                                            .text_color(theme::primary_fg())
-                                            .cursor_pointer()
-                                            .hover(|s| {
-                                                s.bg(theme::primary_hover())
-                                                    .border_color(theme::primary_hover())
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .child({
+                                                let model_imp = self.model.clone();
+                                                div()
+                                                    .id("import-preset-btn")
+                                                    .px(px(6.0))
+                                                    .py(px(3.0))
+                                                    .bg(theme::bg())
+                                                    .border_2()
+                                                    .border_color(theme::border())
+                                                    .text_size(px(10.0))
+                                                    .text_color(theme::muted_fg())
+                                                    .cursor_pointer()
+                                                    .hover(|s| {
+                                                        s.border_color(theme::primary())
+                                                            .text_color(theme::fg())
+                                                    })
+                                                    .on_click(move |_ev, _window, cx| {
+                                                        let m = model_imp.clone();
+                                                        cx.spawn(async move |cx| {
+                                                            let file = rfd::AsyncFileDialog::new()
+                                                                .add_filter("Preset JSON", &["json"])
+                                                                .pick_file()
+                                                                .await;
+                                                            if let Some(handle) = file {
+                                                                let path = handle.path().to_path_buf();
+                                                                let _ = m.update(cx, |model, cx| {
+                                                                    model.import_preset_file(&path, cx);
+                                                                });
+                                                            }
+                                                        })
+                                                        .detach();
+                                                    })
+                                                    .child("IMP")
                                             })
-                                            .on_click(|_ev, window, cx| {
-                                                window.dispatch_action(Box::new(SavePreset), cx);
+                                            .child({
+                                                let model_exp = self.model.clone();
+                                                div()
+                                                    .id("export-preset-btn")
+                                                    .px(px(6.0))
+                                                    .py(px(3.0))
+                                                    .bg(theme::bg())
+                                                    .border_2()
+                                                    .border_color(theme::border())
+                                                    .text_size(px(10.0))
+                                                    .text_color(theme::muted_fg())
+                                                    .cursor_pointer()
+                                                    .hover(|s| {
+                                                        s.border_color(theme::primary())
+                                                            .text_color(theme::fg())
+                                                    })
+                                                    .on_click(move |_ev, _window, cx| {
+                                                        let m = model_exp.clone();
+                                                        cx.spawn(async move |cx| {
+                                                            let file = rfd::AsyncFileDialog::new()
+                                                                .set_file_name("cyberpunk_preset.json")
+                                                                .add_filter("Preset JSON", &["json"])
+                                                                .save_file()
+                                                                .await;
+                                                            if let Some(handle) = file {
+                                                                let path = handle.path().to_path_buf();
+                                                                let stem = path
+                                                                    .file_stem()
+                                                                    .and_then(|s| s.to_str())
+                                                                    .unwrap_or("preset")
+                                                                    .to_string();
+                                                                let _ = m.update(cx, |model, cx| {
+                                                                    model.export_preset_file(
+                                                                        &stem, &path, cx,
+                                                                    );
+                                                                });
+                                                            }
+                                                        })
+                                                        .detach();
+                                                    })
+                                                    .child("EXP")
                                             })
-                                            .child("+ NEW"),
+                                            .child(
+                                                div()
+                                                    .id("new-preset-btn")
+                                                    .px(px(8.0))
+                                                    .py(px(3.0))
+                                                    .bg(theme::primary())
+                                                    .border_2()
+                                                    .border_color(theme::primary())
+                                                    .shadow(theme::pixel_shadow_sm())
+                                                    .text_size(px(10.0))
+                                                    .font_weight(gpui::FontWeight::BOLD)
+                                                    .text_color(theme::primary_fg())
+                                                    .cursor_pointer()
+                                                    .hover(|s| {
+                                                        s.bg(theme::primary_hover())
+                                                            .border_color(theme::primary_hover())
+                                                    })
+                                                    .on_click(|_ev, window, cx| {
+                                                        window.dispatch_action(
+                                                            Box::new(SavePreset),
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .child("+ NEW"),
+                                            ),
                                     ),
                             )
                             .child(if custom.is_empty() {

@@ -1018,6 +1018,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cyberpunk-cli"
+version = "1.0.0"
+dependencies = [
+ "cyberpunk-engine",
+ "image",
+ "serde_json",
+]
+
+[[package]]
 name = "cyberpunk-engine"
 version = "1.0.0"
 dependencies = [
