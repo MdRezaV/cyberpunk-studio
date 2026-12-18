@@ -75,7 +75,16 @@ pub struct RenderedPreview {
     pub width: u32,
     pub height: u32,
     pub duration_ms: u64,
-    pub histogram: HistogramBins,
+    pub histogram: Option<HistogramBins>,
+}
+
+/// Cached downscaled source buffer to avoid resizing on every slider tick.
+struct DownscaleCache {
+    source_ptr: usize,
+    source_w: u32,
+    source_h: u32,
+    max_edge: u32,
+    image: Arc<RgbImage>,
 }
 
 /// The result of an export.
@@ -91,7 +100,8 @@ pub struct AppState {
     pub storage: Storage,
     pub window: std::sync::Mutex<Option<WindowState>>,
     pub preview_cache: std::sync::Mutex<cyberpunk_engine::PipelineCache>,
-    pub last_preview_rgb: std::sync::Mutex<Option<RgbImage>>,
+    downscale_cache: std::sync::Mutex<Option<DownscaleCache>>,
+    pub last_preview_rgb: std::sync::Mutex<Option<Arc<RgbImage>>>,
 }
 
 impl AppState {
@@ -101,8 +111,40 @@ impl AppState {
             storage,
             window: std::sync::Mutex::new(None),
             preview_cache: std::sync::Mutex::new(cyberpunk_engine::PipelineCache::new()),
+            downscale_cache: std::sync::Mutex::new(None),
             last_preview_rgb: std::sync::Mutex::new(None),
         }
+    }
+
+    pub fn cached_preview_source(&self, loaded: &Arc<session::LoadedImage>, max_edge: u32) -> Arc<RgbImage> {
+        let ptr = Arc::as_ptr(loaded) as usize;
+        let (sw, sh) = loaded.image.dimensions();
+        if let Ok(guard) = self.downscale_cache.lock() {
+            if let Some(cache) = guard.as_ref() {
+                if cache.source_ptr == ptr
+                    && cache.source_w == sw
+                    && cache.source_h == sh
+                    && cache.max_edge == max_edge
+                {
+                    return cache.image.clone();
+                }
+            }
+        }
+        let image = if max_edge > 0 {
+            Arc::new(downscale(&loaded.image, max_edge))
+        } else {
+            Arc::new(loaded.image.clone())
+        };
+        if let Ok(mut guard) = self.downscale_cache.lock() {
+            *guard = Some(DownscaleCache {
+                source_ptr: ptr,
+                source_w: sw,
+                source_h: sh,
+                max_edge,
+                image: image.clone(),
+            });
+        }
+        image
     }
 }
 
@@ -145,10 +187,13 @@ pub fn open_image_in(state: &AppState, path: &Path) -> Result<ImageInfo, String>
 /// Convert an `RgbImage` directly into a GPUI `RenderImage` (BGRA8).
 pub fn rgb_to_render_image(rgb: &RgbImage) -> Arc<RenderImage> {
     let (w, h) = rgb.dimensions();
-    let mut bgra = Vec::with_capacity((w * h * 4) as usize);
-    for pixel in rgb.pixels() {
-        let [r, g, b] = pixel.0;
-        bgra.extend_from_slice(&[b, g, r, 255]);
+    let src = rgb.as_raw();
+    let mut bgra = vec![255u8; (w as usize) * (h as usize) * 4];
+    for (dst, px) in bgra.chunks_exact_mut(4).zip(src.chunks_exact(3)) {
+        dst[0] = px[2];
+        dst[1] = px[1];
+        dst[2] = px[0];
+        dst[3] = 255;
     }
     let rgba_img = RgbaImage::from_raw(w, h, bgra).expect("valid BGRA buffer");
     Arc::new(RenderImage::new(smallvec![Frame::new(rgba_img)]))
@@ -187,16 +232,13 @@ pub fn render_preview_gpu(
     state: &AppState,
     studio_state: &StudioState,
     max_edge: u32,
+    compute_histogram: bool,
 ) -> Result<RenderedPreview, String> {
     let Some(loaded) = state.session.get() else {
         return Err("No image is open".into());
     };
     let started = Instant::now();
-    let source = if max_edge > 0 {
-        downscale(&loaded.image, max_edge)
-    } else {
-        loaded.image.clone()
-    };
+    let source = state.cached_preview_source(&loaded, max_edge);
     let params = cyberpunk_engine::EngineParams::from_state(studio_state);
     let seed = cyberpunk_engine::seed_for(studio_state);
     let rendered = match state.preview_cache.lock() {
@@ -205,11 +247,15 @@ pub fn render_preview_gpu(
     };
     let width = rendered.width();
     let height = rendered.height();
-    let histogram = HistogramBins::from_image(&rendered);
-    if let Ok(mut guard) = state.last_preview_rgb.lock() {
-        *guard = Some(rendered.clone());
-    }
+    let histogram = if compute_histogram {
+        Some(HistogramBins::from_image(&rendered))
+    } else {
+        None
+    };
     let image = rgb_to_render_image(&rendered);
+    if let Ok(mut guard) = state.last_preview_rgb.lock() {
+        *guard = Some(Arc::new(rendered));
+    }
     Ok(RenderedPreview {
         image,
         width,

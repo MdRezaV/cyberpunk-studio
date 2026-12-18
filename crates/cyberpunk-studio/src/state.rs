@@ -15,7 +15,6 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const COALESCE_MS: u64 = 600;
-const PREVIEW_DEBOUNCE_MS: u64 = 120;
 const SESSION_DEBOUNCE_MS: u64 = 250;
 const MAX_HISTORY: usize = 50;
 
@@ -48,6 +47,8 @@ pub struct StudioModel {
     pub status: String,
 
     preview_generation: u64,
+    preview_dirty: bool,
+    preview_in_flight: bool,
     preview_task: Option<Task<()>>,
     session_task: Option<Task<()>>,
 }
@@ -107,6 +108,8 @@ impl StudioModel {
             status: "Ready".into(),
 
             preview_generation: 0,
+            preview_dirty: false,
+            preview_in_flight: false,
             preview_task: None,
             session_task: None,
         };
@@ -268,6 +271,8 @@ impl StudioModel {
         self.state
             .enabled
             .insert(group.id.clone(), group.default_enabled);
+        self.state.mix.remove(&group.id);
+        self.state.blend.remove(&group.id);
         for param in &group.params {
             self.state
                 .values
@@ -445,6 +450,9 @@ impl StudioModel {
 
     pub fn toggle_histogram(&mut self, cx: &mut Context<Self>) {
         self.show_histogram = !self.show_histogram;
+        if self.show_histogram && self.histogram.is_none() {
+            self.schedule_preview(cx);
+        }
         cx.notify();
     }
 
@@ -670,52 +678,53 @@ impl StudioModel {
             return;
         }
         self.preview_generation = self.preview_generation.wrapping_add(1);
-        let gen = self.preview_generation;
+        self.preview_dirty = true;
+        if self.preview_in_flight {
+            // Single-flight coalescing: the active worker will pick up the
+            // latest state immediately upon completing its current frame.
+            return;
+        }
+        self.spawn_preview_worker(cx);
+    }
+
+    fn spawn_preview_worker(&mut self, cx: &mut Context<Self>) {
+        self.preview_in_flight = true;
+        self.preview_dirty = false;
+        self.rendering = true;
+
         let state_snapshot = self.state.clone();
         let max_edge = self.settings.preview_max_size;
+        let compute_histogram = self.show_histogram;
         let backend = self.backend.clone();
 
         self.preview_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(PREVIEW_DEBOUNCE_MS))
-                .await;
-
-            let still_current = this
-                .update(cx, |model, cx| {
-                    if model.preview_generation != gen {
-                        return false;
-                    }
-                    model.rendering = true;
-                    cx.notify();
-                    true
-                })
-                .unwrap_or(false);
-
-            if !still_current {
-                return;
-            }
-
             let rendered = cx
                 .background_executor()
-                .spawn(async move { render_preview_gpu(&backend, &state_snapshot, max_edge) })
+                .spawn(async move {
+                    render_preview_gpu(&backend, &state_snapshot, max_edge, compute_histogram)
+                })
                 .await;
 
             let _ = this.update(cx, |model, cx| {
-                if model.preview_generation != gen {
-                    return;
-                }
-                model.rendering = false;
+                model.preview_in_flight = false;
                 match rendered {
                     Ok(payload) => {
                         model.preview_image = Some(payload.image);
                         model.preview_width = payload.width;
                         model.preview_height = payload.height;
                         model.preview_duration_ms = payload.duration_ms;
-                        model.histogram = Some(payload.histogram);
+                        if let Some(hist) = payload.histogram {
+                            model.histogram = Some(hist);
+                        }
                     }
                     Err(err) => {
                         model.status = format!("Render failed: {err}");
                     }
+                }
+                if model.preview_dirty && model.image.is_some() {
+                    model.spawn_preview_worker(cx);
+                } else {
+                    model.rendering = false;
                 }
                 cx.notify();
             });

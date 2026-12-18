@@ -392,13 +392,16 @@ pub fn seed_for(state: &StudioState) -> u64 {
     fnv1a(signature.as_bytes())
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+fn fnv1a_update(mut hash: u64, bytes: &[u8]) -> u64 {
     for byte in bytes {
         hash ^= *byte as u64;
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
     hash
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    fnv1a_update(0xcbf2_9ce4_8422_2325, bytes)
 }
 
 fn stage_is_active(stage: &str, params: &EngineParams) -> bool {
@@ -592,13 +595,12 @@ impl PipelineCache {
         seed: u64,
     ) -> image::RgbImage {
         let raw = image.as_raw();
-        let src_key = fnv1a(&[
-            &image.width().to_le_bytes()[..],
-            &image.height().to_le_bytes()[..],
-            &raw.len().to_le_bytes()[..],
-            &raw[..raw.len().min(4096)],
-            &raw[raw.len().saturating_sub(4096)..],
-        ].concat());
+        let mut src_key = 0xcbf2_9ce4_8422_2325u64;
+        src_key = fnv1a_update(src_key, &image.width().to_le_bytes());
+        src_key = fnv1a_update(src_key, &image.height().to_le_bytes());
+        src_key = fnv1a_update(src_key, &raw.len().to_le_bytes());
+        src_key = fnv1a_update(src_key, &raw[..raw.len().min(4096)]);
+        src_key = fnv1a_update(src_key, &raw[raw.len().saturating_sub(4096)..]);
 
         if self.source_key != src_key {
             self.source_key = src_key;
@@ -614,7 +616,10 @@ impl PipelineCache {
                 continue;
             }
             let sig = stage_signature(stage, params, seed);
-            let combined = fnv1a(&[&upstream_hash.to_le_bytes()[..], sig.as_bytes()].concat());
+            let combined = fnv1a_update(
+                fnv1a_update(0xcbf2_9ce4_8422_2325, &upstream_hash.to_le_bytes()),
+                sig.as_bytes(),
+            );
             upstream_hash = combined;
 
             if let Some((cached_hash, _)) = self.stages.get(cache_idx) {
