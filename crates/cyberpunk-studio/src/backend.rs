@@ -80,7 +80,7 @@ pub struct RenderedPreview {
 
 /// Cached downscaled source buffer to avoid resizing on every slider tick.
 struct DownscaleCache {
-    source_ptr: usize,
+    source: std::sync::Weak<session::LoadedImage>,
     source_w: u32,
     source_h: u32,
     max_edge: u32,
@@ -117,11 +117,11 @@ impl AppState {
     }
 
     pub fn cached_preview_source(&self, loaded: &Arc<session::LoadedImage>, max_edge: u32) -> Arc<RgbImage> {
-        let ptr = Arc::as_ptr(loaded) as usize;
+        let source = Arc::downgrade(loaded);
         let (sw, sh) = loaded.image.dimensions();
         if let Ok(guard) = self.downscale_cache.lock() {
             if let Some(cache) = guard.as_ref() {
-                if cache.source_ptr == ptr
+                if cache.source.ptr_eq(&source)
                     && cache.source_w == sw
                     && cache.source_h == sh
                     && cache.max_edge == max_edge
@@ -137,7 +137,7 @@ impl AppState {
         };
         if let Ok(mut guard) = self.downscale_cache.lock() {
             *guard = Some(DownscaleCache {
-                source_ptr: ptr,
+                source,
                 source_w: sw,
                 source_h: sh,
                 max_edge,
@@ -280,37 +280,33 @@ pub fn render_preview_gpu(
         return Err("No image is open".into());
     };
     let started = Instant::now();
-    let source = state.cached_preview_source(&loaded, max_edge);
     let params = cyberpunk_engine::EngineParams::from_state(studio_state);
     let seed = cyberpunk_engine::seed_for(studio_state);
-    let rendered = match state.preview_cache.lock() {
-        Ok(mut cache) => cache.process_cached(&source, &params, seed),
-        Err(_) => cyberpunk_engine::process(&source, &params, seed),
-    };
-    let width = rendered.width();
-    let height = rendered.height();
-    let histogram = if compute_histogram {
-        Some(HistogramBins::from_image(&rendered))
+    // Use a single pipeline per preview. Histogram, picker, and display must
+    // all describe the same processed pixels, including transparent sources.
+    let (rendered,image) = if loaded.has_alpha {
+        let resized;
+        let source = if max_edge > 0 && loaded.width().max(loaded.height()) > max_edge {
+            let scale = max_edge as f64 / loaded.width().max(loaded.height()) as f64;
+            let nw = ((loaded.width() as f64 * scale).round() as u32).max(1);
+            let nh = ((loaded.height() as f64 * scale).round() as u32).max(1);
+            resized=image::imageops::resize(&loaded.rgba,nw,nh,FilterType::Nearest);
+            &resized
+        } else { &loaded.rgba };
+        let rgba = cyberpunk_engine::process_rgba(source,&params,seed);
+        let image = rgba_to_render_image(&rgba);
+        (image::DynamicImage::ImageRgba8(rgba).into_rgb8(),image)
     } else {
-        None
-    };
-    let has_alpha = loaded.rgba.pixels().any(|p| p[3] < 255);
-    let image = if has_alpha {
-        let params = cyberpunk_engine::EngineParams::from_state(studio_state);
-        let seed = cyberpunk_engine::seed_for(studio_state);
-        let src_rgba = if max_edge > 0 && loaded.width().max(loaded.height()) > max_edge {
-            let s = max_edge as f64 / loaded.width().max(loaded.height()) as f64;
-            let nw = ((loaded.width() as f64 * s).round() as u32).max(1);
-            let nh = ((loaded.height() as f64 * s).round() as u32).max(1);
-            image::imageops::resize(&loaded.rgba, nw, nh, FilterType::Nearest)
-        } else {
-            loaded.rgba.clone()
+        let source = state.cached_preview_source(&loaded, max_edge);
+        let rendered = match state.preview_cache.lock() {
+            Ok(mut cache) => cache.process_cached(&source, &params, seed),
+            Err(_) => cyberpunk_engine::process(&source, &params, seed),
         };
-        let rendered_rgba = cyberpunk_engine::process_rgba(&src_rgba, &params, seed);
-        rgba_to_render_image(&rendered_rgba)
-    } else {
-        rgb_to_render_image(&rendered)
+        let image=rgb_to_render_image(&rendered);
+        (rendered,image)
     };
+    let (width,height) = rendered.dimensions();
+    let histogram = compute_histogram.then(|| HistogramBins::from_image(&rendered));
     if let Ok(mut guard) = state.last_preview_rgb.lock() {
         *guard = Some(Arc::new(rendered));
     }
@@ -355,14 +351,19 @@ pub fn export_image_in(
     })?;
 
     let studio_state = StudioState::from_json(studio_state);
+    let bytes = if loaded.has_alpha {
+        let rendered=cyberpunk_engine::process_state_rgba(&loaded.rgba,&studio_state);
+        export::encode_rgba(&rendered,format,quality,loaded.exif.as_deref(),preserve_exif)
+    } else {
     let rendered = cyberpunk_engine::process_state(&loaded.image, &studio_state);
-    let bytes = export::encode(
+    export::encode(
         &rendered,
         format,
         quality,
         loaded.exif.as_deref(),
         preserve_exif,
     )
+    }
     .map_err(|error| error.to_string())?;
     export::write_atomic(path, &bytes).map_err(|error| error.to_string())?;
 

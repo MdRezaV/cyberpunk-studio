@@ -663,14 +663,12 @@ impl PipelineCache {
         params: &EngineParams,
         seed: u64,
     ) -> image::RgbImage {
-        let raw = image.as_raw();
-        let mut src_key = 0xcbf2_9ce4_8422_2325u64;
-        src_key = fnv1a_update(src_key, &image.width().to_le_bytes());
-        src_key = fnv1a_update(src_key, &image.height().to_le_bytes());
-        src_key = fnv1a_update(src_key, &raw.len().to_le_bytes());
-        src_key = fnv1a_update(src_key, &raw[..raw.len().min(4096)]);
-        src_key = fnv1a_update(src_key, &raw[raw.len().saturating_sub(4096)..]);
-
+        // Different images can have identical borders. Include interior pixels.
+        use std::hash::{Hash, Hasher};
+        let mut hash=std::collections::hash_map::DefaultHasher::new();
+        image.dimensions().hash(&mut hash);
+        image.as_raw().hash(&mut hash);
+        let src_key=hash.finish();
         if self.source_key != src_key {
             self.source_key = src_key;
             self.stages.clear();
@@ -678,7 +676,7 @@ impl PipelineCache {
 
         let mut upstream_hash = src_key;
         let mut cache_idx = 0usize;
-        let mut current: Option<image::RgbImage> = None;
+
 
         for stage in &params.order {
             if !stage_is_active(stage, params) {
@@ -698,29 +696,17 @@ impl PipelineCache {
                 }
             }
 
-            // Cache miss: materialize previous stage image if needed and truncate tail.
-            if current.is_none() {
-                current = Some(if cache_idx > 0 {
-                    self.stages[cache_idx - 1].1.clone()
-                } else {
-                    image.clone()
-                });
-            }
+            // Read the preceding stage in place. Only the final output
+            // needs an owned copy outside the cache.
             self.stages.truncate(cache_idx);
-            let next = run_stage(stage, current.as_ref().unwrap(), params, seed);
-            self.stages.push((combined, next.clone()));
-            current = Some(next);
+            let previous=self.stages.last().map_or(image,|(_,img)|img);
+            let next=run_stage(stage,previous,params,seed);
+            self.stages.push((combined,next));
             cache_idx += 1;
         }
 
         self.stages.truncate(cache_idx);
-        if let Some(img) = current {
-            img
-        } else if cache_idx > 0 {
-            self.stages[cache_idx - 1].1.clone()
-        } else {
-            image.clone()
-        }
+        self.stages.last().map_or(image,|(_,img)|img).clone()
     }
 }
 

@@ -390,7 +390,7 @@ pub fn decode_aseprite(bytes: &[u8], name: impl Into<String>) -> Result<SpriteDo
                                 }
                             }
                             if f < doc.layers[li].cels.len() {
-                                doc.layers[li].cels[f] = Some(img);
+                                doc.layers[li].cels[f] = Some(img.into());
                             }
                         }
                         1 if data.len() >= 18 => {

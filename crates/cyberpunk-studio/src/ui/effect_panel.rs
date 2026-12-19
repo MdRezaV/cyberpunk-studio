@@ -3,6 +3,8 @@
 use crate::actions::{ClearAll, ResetAll};
 use crate::state::StudioModel;
 use crate::theme;
+use super::controls::{button,glyph,icon,section,hint,Icon};
+use super::text_input::{TextInput,TextInputEvent};
 use crate::ui::param_control::{render_switch, ParamRow};
 use cyberpunk_engine::params::EffectGroup;
 use gpui::{div, prelude::*, px, Context, Entity, Render, SharedString, Window};
@@ -18,6 +20,10 @@ struct GroupCardState {
 pub struct EffectPanel {
     model: Entity<StudioModel>,
     cards: Vec<GroupCardState>,
+    search: Entity<TextInput>,
+    filter: String,
+    enabled_only: bool,
+    _sub: gpui::Subscription,
 }
 
 impl EffectPanel {
@@ -26,7 +32,7 @@ impl EffectPanel {
         let cards = groups
             .into_iter()
             .map(|group| {
-                let open = group.default_enabled;
+                let open = group.id=="pixelate" && model.read(cx).state.enabled.get(&group.id).copied().unwrap_or(false);
                 let mut regular = Vec::new();
                 let mut advanced = Vec::new();
                 for param in &group.params {
@@ -47,7 +53,11 @@ impl EffectPanel {
             })
             .collect();
 
-        Self { model, cards }
+        let search=cx.new(|cx|TextInput::new("Search effects",cx));
+        let sub=cx.subscribe(&search, |this,_,event,cx|{
+            if let TextInputEvent::Changed(s)=event { this.filter=s.trim().to_lowercase();cx.notify(); }
+        });
+        Self { model, cards, search,filter:String::new(), enabled_only:false, _sub:sub }
     }
 }
 
@@ -80,99 +90,25 @@ impl Render for EffectPanel {
             })
             .count();
 
-        div()
-            .flex()
-            .flex_col()
-            .size_full()
-            .bg(theme::bg())
-            // Header (48px to match library search header)
-            .child(
-                div()
-                    .flex()
-                    .h(px(48.0))
-                    .flex_shrink_0()
-                    .items_center()
-                    .justify_between()
-                    .px(px(10.0))
-                    .bg(theme::surface())
-                    .border_b_2()
-                    .border_color(theme::border())
-                    .child(
-                        div()
-                            .flex()
-                            .items_baseline()
-                            .gap(px(6.0))
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_size(px(12.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::fg())
-                                    .whitespace_nowrap()
-                                    .child("EFFECT STACK"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(theme::secondary())
-                                    .whitespace_nowrap()
-                                    .child(format!("{active_count}/{total_groups}")),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_shrink_0()
-                            .items_center()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .id("clear-all-btn")
-                                    .px(px(6.0))
-                                    .py(px(4.0))
-                                    .bg(theme::bg())
-                                    .border_2()
-                                    .border_color(theme::border())
-                                    .shadow(theme::pixel_shadow_sm())
-                                    .text_size(px(10.0))
-                                    .text_color(theme::muted_fg())
-                                    .whitespace_nowrap()
-                                    .cursor_pointer()
-                                    .hover(|s| {
-                                        s.bg(theme::accent())
-                                            .border_color(theme::destructive())
-                                            .text_color(theme::fg())
-                                    })
-                                    .on_click(|_ev, window, cx| {
-                                        window.dispatch_action(Box::new(ClearAll), cx);
-                                    })
-                                    .child("CLEAR ALL"),
-                            )
-                            .child(
-                                div()
-                                    .id("reset-all-btn")
-                                    .px(px(6.0))
-                                    .py(px(4.0))
-                                    .bg(theme::bg())
-                                    .border_2()
-                                    .border_color(theme::border())
-                                    .shadow(theme::pixel_shadow_sm())
-                                    .text_size(px(10.0))
-                                    .text_color(theme::muted_fg())
-                                    .whitespace_nowrap()
-                                    .cursor_pointer()
-                                    .hover(|s| {
-                                        s.bg(theme::accent())
-                                            .border_color(theme::primary())
-                                            .text_color(theme::fg())
-                                    })
-                                    .on_click(|_ev, window, cx| {
-                                        window.dispatch_action(Box::new(ResetAll), cx);
-                                    })
-                                    .child("RESET ALL"),
-                            ),
-                    ),
-            )
+        let visible: Vec<_>=ordered_indices.into_iter().filter(|&i|{
+            let g=&self.cards[i].group;
+            (!self.enabled_only || enabled_map.get(&g.id).copied().unwrap_or(g.default_enabled))
+                && (g.title.to_lowercase().contains(&self.filter) || g.id.contains(&self.filter))
+        }).collect();
+        div().flex().flex_col().size_full().bg(theme::surface())
+            .child(div().flex().flex_col().flex_shrink_0().gap(px(8.)).p(px(12.))
+                .child(div().flex().items_center().gap(px(5.)).child(section(Icon::Layers,"Effect stack"))
+                    .child(div().flex_1())
+                    .child(button("clear",false).text_size(px(13.)).tooltip(hint("Disable all effects")).child("Clear")
+                        .on_click(|_,w,cx|w.dispatch_action(Box::new(ClearAll),cx)))
+                    .child(glyph("reset",Icon::Reset,"Restore defaults  Ctrl+Shift+R",false)
+                        .on_click(|_,w,cx|w.dispatch_action(Box::new(ResetAll),cx))))
+                .child(div().flex().gap(px(6.)).child(div().flex_1().min_w_0().child(self.search.clone()))
+                    .child(button("enabled-only",self.enabled_only).text_size(px(13.))
+                        .tooltip(hint(format!("Show enabled effects only ({active_count} of {total_groups})")))
+                        .child(format!("Active {active_count}"))
+                        .on_click(cx.listener(|this,_,_,cx|{this.enabled_only=!this.enabled_only;cx.notify();})))))
+            .when(visible.is_empty(),|el|el.child(div().p(px(14.)).text_color(theme::muted_fg()).child("No matching effects")))
             // Scrollable stack
             .child(
                 div()
@@ -180,12 +116,11 @@ impl Render for EffectPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p(px(12.0))
-                    .pr(px(14.0))
+                    .px(px(10.0)).pb(px(12.))
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
-                    .children(ordered_indices.into_iter().map(|idx| {
+                    .gap(px(3.))
+                    .children(visible.into_iter().map(|idx| {
                         let card = &self.cards[idx];
                         let enabled = enabled_map
                             .get(&card.group.id)
@@ -195,8 +130,8 @@ impl Render for EffectPanel {
                             .round() as i32;
                         let blend_label = blend_map
                             .get(&card.group.id)
-                            .map(|s| s.to_ascii_uppercase())
-                            .unwrap_or_else(|| "NORMAL".into());
+                            .cloned()
+                            .unwrap_or_else(|| "normal".into());
                         let group_id_toggle = card.group.id.clone();
                         let group_id_reset = card.group.id.clone();
                         let group_id_up = card.group.id.clone();
@@ -215,150 +150,16 @@ impl Render for EffectPanel {
                             .flex_col()
                             .flex_shrink_0()
                             .overflow_hidden()
-                            .border_2()
-                            .border_color(if enabled {
-                                theme::border()
-                            } else {
-                                theme::border_subtle()
-                            })
-                            .bg(if enabled {
-                                theme::surface()
-                            } else {
-                                theme::card_muted()
-                            })
-                            .when(enabled, |el| el.shadow(theme::pixel_shadow()))
-                            // Card header
-                            .child(
-                                div()
-                                    .flex()
-                                    .h(px(36.0))
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .px(px(10.0))
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("group-fold-{idx}")))
-                                            .w(px(20.0))
-                                            .h(px(20.0))
-                                            .border_1()
-                                            .border_color(theme::border())
-                                            .bg(theme::bg())
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(10.0))
-                                            .text_color(theme::muted_fg())
-                                            .cursor_pointer()
-                                            .hover(|s| {
-                                                s.border_color(theme::primary())
-                                                    .text_color(theme::fg())
-                                            })
-                                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                                this.cards[idx].open = !this.cards[idx].open;
-                                                cx.notify();
-                                            }))
-                                            .child(if card.open { "v" } else { ">" }),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("group-title-{idx}")))
-                                            .flex_1()
-                                            .min_w_0()
-                                            .text_size(px(12.0))
-                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(if enabled {
-                                                theme::fg()
-                                            } else {
-                                                theme::muted_fg()
-                                            })
-                                            .truncate()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                                this.cards[idx].open = !this.cards[idx].open;
-                                                cx.notify();
-                                            }))
-                                            .child(card.group.title.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(2.0))
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!("group-up-{idx}")))
-                                                    .px(px(3.0))
-                                                    .py(px(1.0))
-                                                    .border_1()
-                                                    .border_color(theme::border())
-                                                    .text_size(px(9.0))
-                                                    .text_color(theme::muted_fg())
-                                                    .cursor_pointer()
-                                                    .hover(|s| {
-                                                        s.border_color(theme::primary())
-                                                            .text_color(theme::fg())
-                                                    })
-                                                    .on_click(move |_ev, _window, cx| {
-                                                        model_up.update(cx, |m, cx| {
-                                                            m.move_group(&group_id_up, -1, cx);
-                                                        });
-                                                    })
-                                                    .child("^"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .id(SharedString::from(format!("group-dn-{idx}")))
-                                                    .px(px(3.0))
-                                                    .py(px(1.0))
-                                                    .border_1()
-                                                    .border_color(theme::border())
-                                                    .text_size(px(9.0))
-                                                    .text_color(theme::muted_fg())
-                                                    .cursor_pointer()
-                                                    .hover(|s| {
-                                                        s.border_color(theme::primary())
-                                                            .text_color(theme::fg())
-                                                    })
-                                                    .on_click(move |_ev, _window, cx| {
-                                                        model_down.update(cx, |m, cx| {
-                                                            m.move_group(&group_id_down, 1, cx);
-                                                        });
-                                                    })
-                                                    .child("v"),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .id(SharedString::from(format!("group-reset-{idx}")))
-                                            .px(px(5.0))
-                                            .py(px(2.0))
-                                            .border_1()
-                                            .border_color(theme::border())
-                                            .text_size(px(10.0))
-                                            .text_color(theme::muted_fg())
-                                            .cursor_pointer()
-                                            .hover(|s| {
-                                                s.bg(theme::accent())
-                                                    .border_color(theme::primary())
-                                                    .text_color(theme::fg())
-                                            })
-                                            .on_click(move |_ev, _window, cx| {
-                                                model_reset.update(cx, |m, cx| {
-                                                    m.reset_group(&group_id_reset, cx);
-                                                });
-                                            })
-                                            .child("RST"),
-                                    )
-                                    .child(render_switch(
-                                        SharedString::from(format!("group-switch-{idx}")),
-                                        enabled,
-                                        move |_window, cx| {
-                                            model_toggle.update(cx, |m, cx| {
-                                                m.set_group_enabled(&group_id_toggle, !enabled, cx);
-                                            });
-                                        },
-                                    )),
-                            )
+                            .bg(if card.open {theme::card()} else {theme::card_muted()})
+                            .child(div().flex().items_center().h(px(40.)).px(px(9.)).gap(px(4.))
+                                .child(div().id(("fold",idx)).flex_1().min_w_0().flex().items_center().gap(px(8.)).h_full()
+                                    .cursor_pointer().text_color(if enabled {theme::fg()} else {theme::muted_fg()})
+                                    .hover(|s|s.text_color(theme::primary_hover()))
+                                    .on_click(cx.listener(move|this,_,_,cx|{this.cards[idx].open=!this.cards[idx].open;cx.notify();}))
+                                    .child(icon(if card.open {Icon::Down}else{Icon::Right},if enabled{theme::primary()}else{theme::muted_fg_dim()}))
+                                    .child(div().truncate().child(card.group.title.clone())))
+                                .child(render_switch(SharedString::from(format!("group-{idx}")),enabled,move |_,cx|
+                                    model_toggle.update(cx,|m,cx|m.set_group_enabled(&group_id_toggle,!enabled,cx)))))
                             // Card body
                             .when(card.open, |el| {
                                 el.child(
@@ -368,80 +169,19 @@ impl Render for EffectPanel {
                                         .px(px(12.0))
                                         .pb(px(10.0))
                                         .pt(px(4.0))
-                                        .border_t_2()
-                                        .border_color(theme::border_subtle())
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(px(6.0))
-                                                .py(px(4.0))
-                                                .mb(px(2.0))
-                                                .border_b_1()
-                                                .border_color(theme::border_subtle())
-                                                .child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "group-blend-{idx}"
-                                                        )))
-                                                        .px(px(5.0))
-                                                        .py(px(2.0))
-                                                        .border_1()
-                                                        .border_color(theme::border())
-                                                        .bg(theme::bg())
-                                                        .text_size(px(9.0))
-                                                        .text_color(theme::secondary())
-                                                        .cursor_pointer()
-                                                        .hover(|s| {
-                                                            s.border_color(theme::primary())
-                                                                .text_color(theme::fg())
-                                                        })
-                                                        .on_click(move |_ev, _window, cx| {
-                                                            model_blend.update(cx, |m, cx| {
-                                                                m.cycle_group_blend(
-                                                                    &group_id_blend,
-                                                                    cx,
-                                                                );
-                                                            });
-                                                        })
-                                                        .child(format!("BLEND: {blend_label}")),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .id(SharedString::from(format!(
-                                                            "group-mix-{idx}"
-                                                        )))
-                                                        .px(px(5.0))
-                                                        .py(px(2.0))
-                                                        .border_1()
-                                                        .border_color(theme::border())
-                                                        .bg(theme::bg())
-                                                        .text_size(px(9.0))
-                                                        .text_color(theme::info())
-                                                        .cursor_pointer()
-                                                        .hover(|s| {
-                                                            s.border_color(theme::primary())
-                                                                .text_color(theme::fg())
-                                                        })
-                                                        .on_click(move |_ev, _window, cx| {
-                                                            let next = match mix_pct {
-                                                                100 => 0.75,
-                                                                75 => 0.5,
-                                                                50 => 0.25,
-                                                                _ => 1.0,
-                                                            };
-                                                            model_mix.update(cx, |m, cx| {
-                                                                m.set_group_mix(
-                                                                    &group_id_mix,
-                                                                    next,
-                                                                    cx,
-                                                                );
-                                                            });
-                                                        })
-                                                        .child(format!("MIX: {mix_pct}%")),
-                                                ),
-                                        )
+                                        .border_t_1().border_color(theme::border())
+                                        .child(div().flex().items_center().py(px(3.)).gap(px(3.))
+                                            .child(button(format!("blend-{idx}"),false).h(px(25.)).bg(theme::bg()).px(px(6.)).text_size(px(12.)).tooltip(hint("Cycle blend mode"))
+                                                .child(blend_label).on_click(move|_,_,cx|model_blend.update(cx,|m,cx|m.cycle_group_blend(&group_id_blend,cx))))
+                                            .child(button(format!("mix-{idx}"),false).h(px(25.)).px(px(6.)).bg(theme::bg()).text_size(px(12.)).tooltip(hint("Cycle effect strength"))
+                                                .child(format!("Mix {mix_pct}%")).on_click(move|_,_,cx|model_mix.update(cx,|m,cx|{
+                                                    let next=match mix_pct {100=>0.75,75=>0.5,50=>0.25,_=>1.};
+                                                    m.set_group_mix(&group_id_mix,next,cx);
+                                                })))
+                                            .child(div().flex_1())
+                                            .child(glyph(format!("up-{idx}"),Icon::Up,"Move earlier",false).w(px(24.)).on_click(move|_,_,cx|model_up.update(cx,|m,cx|m.move_group(&group_id_up,-1,cx))))
+                                            .child(glyph(format!("down-{idx}"),Icon::Down,"Move later",false).w(px(24.)).on_click(move|_,_,cx|model_down.update(cx,|m,cx|m.move_group(&group_id_down,1,cx))))
+                                            .child(glyph(format!("reset-group-{idx}"),Icon::Reset,"Reset effect",false).w(px(24.)).on_click(move|_,_,cx|model_reset.update(cx,|m,cx|m.reset_group(&group_id_reset,cx)))))
                                         .children(
                                             card.regular
                                                 .iter()
@@ -451,7 +191,7 @@ impl Render for EffectPanel {
                                             el.child(
                                                 div()
                                                     .my(px(6.0))
-                                                    .h(px(2.0))
+                                                    .h(px(1.0))
                                                     .w_full()
                                                     .bg(theme::border_subtle()),
                                             )
@@ -464,7 +204,7 @@ impl Render for EffectPanel {
                                                     .items_center()
                                                     .gap(px(6.0))
                                                     .py(px(4.0))
-                                                    .text_size(px(11.0))
+                                                    .text_size(px(13.0))
                                                     .text_color(theme::secondary())
                                                     .cursor_pointer()
                                                     .hover(|s| s.text_color(theme::primary()))
@@ -476,9 +216,9 @@ impl Render for EffectPanel {
                                                         },
                                                     ))
                                                     .child(if card.show_advanced {
-                                                        "v Advanced"
+                                                        "Hide advanced"
                                                     } else {
-                                                        "> Advanced"
+                                                        "Show advanced"
                                                     }),
                                             )
                                             .when(card.show_advanced, |el| {

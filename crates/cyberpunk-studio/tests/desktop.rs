@@ -481,3 +481,40 @@ fn an_export_without_an_open_image_fails() {
         .expect_err("an export needs an image");
     assert!(error.contains("No image is open"));
 }
+
+#[test]
+fn a_saved_preset_keeps_order_opacity_and_blending() {
+    let dir = TempDir::new("fx-stack");
+    let backend = app_state(&dir);
+    let mut state = cyberpunk_engine::StudioState::default_state();
+    state.move_group("pixelate", -1);
+    state.set_group_mix("pixelate", 0.25);
+    state.set_group_blend("pixelate", "multiply");
+    backend.storage.save_preset("stack", &state).unwrap();
+    let loaded = backend.storage.preset_state("stack").unwrap();
+    assert_eq!(state.mix, loaded.mix);
+    assert_eq!(state.blend, loaded.blend);
+    assert_eq!(state.order, loaded.order);
+}
+
+#[test]
+fn fx_preview_and_full_size_export_preserve_alpha() {
+    let dir = TempDir::new("alpha");
+    let backend = app_state(&dir);
+    let path = dir.path().join("source.png");
+    let mut image = image::RgbaImage::new(12, 12);
+    image.put_pixel(3, 3, image::Rgba([50, 84, 255, 120]));
+    image.save(&path).unwrap();
+    open_image_in(&backend, &path).unwrap();
+    let mut state = cyberpunk_engine::StudioState::default_state();
+    for enabled in state.enabled.values_mut() {
+        *enabled = false;
+    }
+    let frame = cyberpunk_studio::backend::render_preview_gpu(&backend, &state, 512, true).unwrap();
+    let bytes = frame.image.as_bytes(0).unwrap();
+    assert_eq!(bytes[3], 0);
+    assert_eq!(bytes[(3 * 12 + 3) * 4 + 3], 120);
+    let target = dir.path().join("result.png");
+    export_image_in(&backend, &state.to_json(), &target, 100, false).unwrap();
+    assert_eq!(image::open(target).unwrap().into_rgba8(), image);
+}

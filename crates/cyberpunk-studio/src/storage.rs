@@ -4,6 +4,7 @@
 use cyberpunk_engine::params::{StudioState, SCHEMA_VERSION};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Maximum number of entries kept in the recent files list.
@@ -75,6 +76,12 @@ pub struct SessionDocument {
     pub values: serde_json::Map<String, serde_json::Value>,
     /// Whether every effect group is enabled.
     pub enabled: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub mix: BTreeMap<String, f32>,
+    #[serde(default)]
+    pub blend: BTreeMap<String, String>,
     /// The comparison mode, the zoom and the divider.
     pub view: ViewState,
 }
@@ -86,6 +93,7 @@ impl Default for SessionDocument {
             image: None,
             values: serde_json::Map::new(),
             enabled: serde_json::Map::new(),
+            order: Vec::new(), mix: BTreeMap::new(), blend: BTreeMap::new(),
             view: ViewState::default(),
         }
     }
@@ -116,6 +124,12 @@ pub struct PresetDocument {
     name: String,
     values: serde_json::Map<String, serde_json::Value>,
     enabled: serde_json::Map<String, serde_json::Value>,
+    #[serde(default)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub mix: BTreeMap<String, f32>,
+    #[serde(default)]
+    pub blend: BTreeMap<String, String>,
 }
 
 impl PresetDocument {
@@ -123,6 +137,7 @@ impl PresetDocument {
         let json = state.to_json();
         PresetDocument {
             schema: SCHEMA_VERSION.into(),
+            order: state.order.clone(), mix: state.mix.clone(), blend: state.blend.clone(),
             name: name.to_string(),
             values: json["values"].as_object().cloned().unwrap_or_default(),
             enabled: json["enabled"].as_object().cloned().unwrap_or_default(),
@@ -134,6 +149,7 @@ impl PresetDocument {
             "schema": self.schema,
             "values": self.values,
             "enabled": self.enabled,
+            "order": self.order, "mix": self.mix, "blend": self.blend,
         });
         StudioState::from_json(&json)
     }

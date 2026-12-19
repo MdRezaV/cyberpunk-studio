@@ -2,7 +2,7 @@
 //! and session persistence.
 
 use crate::backend::{
-    default_config_dir, open_image_in, render_preset_thumbnail_gpu, render_preview_gpu,
+    default_config_dir, render_preset_thumbnail_gpu, render_preview_gpu,
     rgba_to_render_image, sample_preview_pixel, AppState, HistogramBins, ImageInfo,
 };
 use crate::sprite_state::SpriteEditorState;
@@ -19,7 +19,19 @@ const COALESCE_MS: u64 = 600;
 const SESSION_DEBOUNCE_MS: u64 = 250;
 const MAX_HISTORY: usize = 50;
 
+enum Opened {
+    Sprite(cyberpunk_engine::SpriteDocument),
+    Image(Arc<crate::session::LoadedImage>,ImageInfo,Arc<RenderImage>,Option<Vec<String>>),
+}
+
+pub enum Pending {
+    Replace(Box<cyberpunk_engine::SpriteDocument>),
+    Close,
+}
+
 pub struct StudioModel {
+    pub pending: Option<Pending>,
+    load_generation: u64,
     pub backend: Arc<AppState>,
     pub schema: Schema,
     pub state: StudioState,
@@ -41,7 +53,10 @@ pub struct StudioModel {
     pub snapshot_b: Option<StudioState>,
     pub rendering: bool,
     pub sprite: SpriteEditorState,
-    pub sprite_render: Option<Arc<RenderImage>>,
+    pub sprite_revision: u64,
+    pub sprite_fx: Option<image::RgbaImage>,
+    sprite_fx_busy: bool,
+    pub recenter: u64,
     playback_task: Option<Task<()>>,
 
     pub view: ViewState,
@@ -73,6 +88,7 @@ impl StudioModel {
             "schema": doc.schema,
             "values": doc.values,
             "enabled": doc.enabled,
+            "order": doc.order, "mix": doc.mix, "blend": doc.blend,
         });
         let state = StudioState::from_json(&json);
         let mut view = doc.view;
@@ -84,6 +100,8 @@ impl StudioModel {
         let backend = Arc::new(AppState::new(storage));
 
         let mut model = Self {
+            pending:None,
+            load_generation:0,
             backend,
             schema,
             state,
@@ -105,7 +123,10 @@ impl StudioModel {
             snapshot_b: None,
             rendering: false,
             sprite: SpriteEditorState::default(),
-            sprite_render: None,
+            sprite_revision: 0,
+            sprite_fx: None,
+            sprite_fx_busy: false,
+            recenter: 0,
             playback_task: None,
 
             view,
@@ -160,50 +181,72 @@ impl StudioModel {
     }
 
     pub fn open_path(&mut self, path: PathBuf, quiet: bool, cx: &mut Context<Self>) {
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            if matches!(ext.to_ascii_lowercase().as_str(), "ase" | "aseprite") {
-                self.open_aseprite_path(path, cx);
-                return;
-            }
-        }
-        let backend = self.backend.clone();
-        cx.spawn(async move |this, cx| {
-            let path_clone = path.clone();
-            let result = cx
-                .background_executor()
-                .spawn(async move {
-                    let info = open_image_in(&backend, &path_clone)?;
-                    let orig = backend
-                        .session
-                        .get()
-                        .map(|loaded| rgba_to_render_image(&loaded.rgba));
-                    let settings = backend.storage.load_settings();
-                    Ok::<_, String>((info, orig, settings))
-                })
-                .await;
+        self.load_generation=self.load_generation.wrapping_add(1);
+        let generation=self.load_generation;
+        let sprite_file=is_ase(&path);
+        let pixel=self.sprite.active && !quiet;
+        let storage=self.backend.clone();
+        cx.spawn(async move|this,cx|{
+            let result=cx.background_executor().spawn(async move{
+                let name=path.file_name().unwrap_or_default().to_string_lossy().to_string();
+                if sprite_file {
+                    let bytes=std::fs::read(&path).map_err(|e|e.to_string())?;
+                    let stem=path.file_stem().unwrap_or_default().to_string_lossy();
+                    let doc=cyberpunk_engine::decode_aseprite(&bytes,stem)?;
+                    return Ok::<_,String>(Opened::Sprite(doc));
+                }
+                let loaded=crate::session::load_image(&path).map_err(|e|e.to_string())?;
+                if pixel {
+                    return Ok(Opened::Sprite(cyberpunk_engine::SpriteDocument::from_rgba(Arc::unwrap_or_clone(loaded).rgba, name)));
+                }
+                let info=ImageInfo{path:path.to_string_lossy().to_string(),name,width:loaded.width(),height:loaded.height()};
+                let orig=rgba_to_render_image(&loaded.rgba);
+                let recent=storage.storage.push_recent(&path).ok();
+                Ok(Opened::Image(loaded,info,orig,recent))
+            }).await;
+            let _=this.update(cx,|model,cx|model.finish_open(result,generation,quiet,cx));
+        }).detach();
+    }
 
-            let _ = this.update(cx, |model, cx| match result {
-                Ok((info, orig, settings)) => {
-                    model.status = format!("Opened {}", info.name);
-                    model.image = Some(info);
-                    model.original_image = orig;
-                    model.preview_image = None;
-                    model.settings = settings;
-                    model.schedule_preview(cx);
-                    model.schedule_session_save(cx);
-                    cx.notify();
-                }
-                Err(err) => {
-                    if quiet {
-                        model.status = "The last picture could not be opened".into();
-                    } else {
-                        model.status = format!("Could not open the image: {err}");
+    fn finish_open(&mut self,result:Result<Opened,String>,generation:u64,quiet:bool,cx:&mut Context<Self>){
+                if generation!=self.load_generation { return; }
+                match result {
+                    Ok(Opened::Sprite(doc))=>self.request_sprite(doc,cx),
+                    Ok(Opened::Image(loaded,info,orig,recent))=>{
+                        self.backend.session.set(loaded);
+                        if !quiet {self.set_zoom(true,1.,cx);}
+                        self.status=format!("Opened {}",info.name);
+                        self.image=Some(info);
+                        self.original_image=Some(orig);
+                        self.preview_image=None;
+                        self.histogram=None;
+                        if let Some(recent)=recent {self.settings.recent_files=recent;}
+                        self.schedule_preview(cx);
+                        self.schedule_session_save(cx);
                     }
-                    cx.notify();
+                    Err(e)=>self.status=if quiet {"The last picture could not be opened".into()}else{format!("Could not open file — {e}")},
                 }
-            });
-        })
-        .detach();
+                cx.notify();
+    }
+
+    pub fn request_sprite(&mut self, doc:cyberpunk_engine::SpriteDocument,cx:&mut Context<Self>) {
+        self.stop_playback();
+        if self.sprite.is_dirty() {
+            self.pending=Some(Pending::Replace(Box::new(doc)));
+            cx.notify();
+        } else {
+            self.install_sprite(doc,cx);
+        }
+    }
+
+    pub fn install_sprite(&mut self,doc:cyberpunk_engine::SpriteDocument,cx:&mut Context<Self>) {
+        self.stop_playback();
+        self.status=format!("Editing {} × {} sprite",doc.width,doc.height);
+        self.sprite.grid_size=if doc.width.max(doc.height)<=128 {1}else{0};
+        self.sprite.tiled_preview=false;
+        self.sprite.set_doc(doc);
+        self.set_zoom(true,1.,cx);
+        self.refresh_sprite_render(cx);
     }
 
     fn push_history(&mut self, edit_key: Option<&str>) {
@@ -318,6 +361,8 @@ impl StudioModel {
 
     pub fn undo(&mut self, cx: &mut Context<Self>) {
         if self.sprite.active {
+            self.stop_playback();
+            if self.sprite.stroke_snapshot.is_some() { self.sprite.cancel_stroke(); self.refresh_sprite_render(cx); return; }
             if self.sprite.undo() {
                 self.refresh_sprite_render(cx);
             }
@@ -336,6 +381,8 @@ impl StudioModel {
 
     pub fn redo(&mut self, cx: &mut Context<Self>) {
         if self.sprite.active {
+            if self.sprite.stroke_snapshot.is_some() { return; }
+            self.stop_playback();
             if self.sprite.redo() {
                 self.refresh_sprite_render(cx);
             }
@@ -413,6 +460,7 @@ impl StudioModel {
     }
 
     pub fn set_view_mode(&mut self, mode: &str, cx: &mut Context<Self>) {
+        if self.sprite.tiled_preview {self.sprite.tiled_preview=false;cx.notify();}
         if self.view.mode == mode {
             return;
         }
@@ -422,8 +470,9 @@ impl StudioModel {
     }
 
     pub fn set_zoom(&mut self, fit: bool, zoom: f64, cx: &mut Context<Self>) {
+        if fit { self.recenter = self.recenter.wrapping_add(1); }
         self.view.fit = fit;
-        self.view.zoom = zoom.clamp(0.1, 64.0);
+        self.view.zoom = zoom.clamp(0.001, 64.0);
         self.schedule_session_save(cx);
         cx.notify();
     }
@@ -475,13 +524,17 @@ impl StudioModel {
 
     pub fn toggle_histogram(&mut self, cx: &mut Context<Self>) {
         self.show_histogram = !self.show_histogram;
-        if self.show_histogram && self.histogram.is_none() {
+        if self.show_histogram {
             self.schedule_preview(cx);
         }
         cx.notify();
     }
 
     pub fn toggle_eyedropper(&mut self, cx: &mut Context<Self>) {
+        if self.sprite.active {
+            self.select_tool(cyberpunk_engine::Tool::Eyedropper, cx);
+            return;
+        }
         self.eyedropper = !self.eyedropper;
         self.status = if self.eyedropper {
             "Eyedropper active — click on canvas to sample color".into()
@@ -491,8 +544,17 @@ impl StudioModel {
         cx.notify();
     }
 
-    pub fn pick_color_at(&mut self, u: f32, v: f32, cx: &mut Context<Self>) {
-        if let Some([r, g, b]) = sample_preview_pixel(&self.backend, u, v) {
+    pub fn pick_color_at(&mut self, u: f32, v: f32, original:bool, cx: &mut Context<Self>) {
+        let pixel=if original {
+            self.backend.session.get().map(|src| {
+                let x=(u*src.width() as f32) as u32;
+                let y=(v*src.height() as f32) as u32;
+                src.image.get_pixel(x.min(src.width()-1),y.min(src.height()-1)).0
+            })
+        } else {
+            sample_preview_pixel(&self.backend,u,v)
+        };
+        if let Some([r,g,b]) = pixel {
             let hex = format!("#{r:02x}{g:02x}{b:02x}");
             self.last_picked_hex = Some(hex.clone());
             self.status = format!("Picked {hex} (RGB {r}, {g}, {b}) — copied");
@@ -570,61 +632,64 @@ impl StudioModel {
     }
 
     pub fn paste_image_from_clipboard(&mut self, cx: &mut Context<Self>) {
-        let tmp = std::env::temp_dir().join("cyberpunk_studio_clipboard.png");
-        let got_image = std::process::Command::new("wl-paste")
-            .args(["--type", "image/png"])
-            .output()
-            .ok()
-            .filter(|o| o.status.success() && !o.stdout.is_empty())
-            .or_else(|| {
-                std::process::Command::new("xclip")
-                    .args(["-selection", "clipboard", "-t", "image/png", "-o"])
-                    .output()
-                    .ok()
-                    .filter(|o| o.status.success() && !o.stdout.is_empty())
-            });
-        if let Some(output) = got_image {
-            if std::fs::write(&tmp, &output.stdout).is_ok() {
-                self.open_path(tmp, false, cx);
-                self.status = "Pasted image from clipboard".into();
-                cx.notify();
-                return;
-            }
-        }
-        self.status = "No PNG image found in clipboard (requires wl-paste or xclip)".into();
-        cx.notify();
+        self.load_generation=self.load_generation.wrapping_add(1);
+        let generation=self.load_generation;
+        let pixel=self.sprite.active;
+        cx.spawn(async move|this,cx|{
+            let result=cx.background_executor().spawn(async move {
+                let output=std::process::Command::new("wl-paste")
+                    .args(["--type","image/png"]).output().ok()
+                    .filter(|o|o.status.success() && !o.stdout.is_empty()).or_else(||{
+                        std::process::Command::new("xclip")
+                            .args(["-selection","clipboard","-t","image/png","-o"]).output().ok()
+                            .filter(|o|o.status.success() && !o.stdout.is_empty())
+                    }).ok_or_else(||"No PNG on the clipboard (requires wl-paste or xclip)".to_string())?;
+                let rgba=image::load_from_memory(&output.stdout).map_err(|e|e.to_string())?.into_rgba8();
+                if pixel {
+                    Ok(Opened::Sprite(cyberpunk_engine::SpriteDocument::from_rgba(rgba,"Clipboard")))
+                } else {
+                    let orig=rgba_to_render_image(&rgba);
+                    let info=ImageInfo {path:String::new(),name:"Clipboard".into(),width:rgba.width(),height:rgba.height()};
+                    let loaded=crate::session::LoadedImage::from_rgba(PathBuf::new(),rgba,None);
+                    Ok(Opened::Image(Arc::new(loaded),info,orig,None))
+                }
+            }).await;
+            let _=this.update(cx,|model,cx|model.finish_open(result,generation,false,cx));
+        }).detach();
     }
 
     pub fn copy_image_to_clipboard(&mut self, cx: &mut Context<Self>) {
-        let Some(img) = self.backend.last_preview_rgb.lock().ok().and_then(|g| g.clone()) else {
-            self.status = "No preview to copy".into();
-            cx.notify();
-            return;
-        };
-        let tmp = std::env::temp_dir().join("cyberpunk_studio_copy.png");
-        if img.save(&tmp).is_err() {
-            self.status = "Failed to encode clipboard image".into();
-            cx.notify();
-            return;
-        }
-        let copied = std::process::Command::new("wl-copy")
-            .args(["--type", "image/png"])
-            .stdin(std::process::Stdio::from(std::fs::File::open(&tmp).unwrap()))
-            .status()
-            .map(|s| s.success())
-            .unwrap_or(false)
-            || std::process::Command::new("xclip")
-                .args(["-selection", "clipboard", "-t", "image/png", "-i"])
-                .arg(&tmp)
-                .status()
-                .map(|s| s.success())
-                .unwrap_or(false);
-        self.status = if copied {
-            "Copied preview image to clipboard".into()
-        } else {
-            "Copy requires wl-copy or xclip on Linux".into()
-        };
-        cx.notify();
+        let sprite=self.sprite.active.then(||self.sprite.doc.clone()).flatten();
+        let fx=self.sprite.apply_fx_to_sprite.then(||self.state.clone());
+        let preview=self.preview_image.clone();
+        cx.spawn(async move|this,cx|{
+            let status=cx.background_executor().spawn(async move{
+                use std::io::Write;
+                use std::process::{Command,Stdio};
+                let rgba=if let Some(doc)=sprite {
+                    let frame=doc.composite_frame(doc.active_frame);
+                    if let Some(state)=fx {cyberpunk_engine::process_state_rgba(&frame,&state)} else {frame}
+                } else if let Some(preview)=preview {
+                    let size=preview.size(0);
+                    let mut data=preview.as_bytes(0).unwrap_or_default().to_vec();
+                    for p in data.chunks_exact_mut(4){p.swap(0,2);}
+                    let Some(frame)=image::RgbaImage::from_raw(size.width.0 as u32,size.height.0 as u32,data) else{return "No preview to copy"};
+                    frame
+                } else { return "No preview to copy"; };
+                let Ok(data)=crate::export::encode_rgba(&rgba,crate::export::OutputFormat::Png,100,None,false) else{return "Failed to encode clipboard image"};
+                for (tool,args) in [
+                    ("wl-copy",&["--type","image/png"][..]),
+                    ("xclip",&["-selection","clipboard","-t","image/png","-i"][..]),
+                ] {
+                    if let Ok(mut child)=Command::new(tool).args(args).stdin(Stdio::piped()).spawn() {
+                        let sent=child.stdin.take().is_some_and(|mut pipe|pipe.write_all(&data).is_ok());
+                        if child.wait().is_ok_and(|s|s.success()) && sent {return "Copied image to clipboard";}
+                    }
+                }
+                "Copy requires wl-copy or xclip on Linux"
+            }).await;
+            let _=this.update(cx,|m,cx|{m.status=status.into();cx.notify();});
+        }).detach();
     }
 
     pub fn import_preset_file(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -721,6 +786,7 @@ impl StudioModel {
         self.rendering = true;
 
         let state_snapshot = self.state.clone();
+        let source=self.image.as_ref().map(|i|i.path.clone());
         let max_edge = self.settings.preview_max_size;
         let compute_histogram = self.show_histogram;
         let backend = self.backend.clone();
@@ -735,19 +801,18 @@ impl StudioModel {
 
             let _ = this.update(cx, |model, cx| {
                 model.preview_in_flight = false;
-                match rendered {
+                if source==model.image.as_ref().map(|i|i.path.clone()) {match rendered {
                     Ok(payload) => {
                         model.preview_image = Some(payload.image);
                         model.preview_width = payload.width;
                         model.preview_height = payload.height;
                         model.preview_duration_ms = payload.duration_ms;
-                        if let Some(hist) = payload.histogram {
-                            model.histogram = Some(hist);
-                        }
+                        model.histogram = payload.histogram;
                     }
                     Err(err) => {
                         model.status = format!("Render failed: {err}");
                     }
+                }
                 }
                 if model.preview_dirty && model.image.is_some() {
                     model.spawn_preview_worker(cx);
@@ -759,23 +824,81 @@ impl StudioModel {
         }));
     }
 
+    /// Pointer moves invalidate just the canvas. It samples the latest pixels
+    /// once per display frame, even if many input events arrived since paint.
+    pub fn invalidate_sprite(&mut self) {
+        self.sprite_revision = self.sprite_revision.wrapping_add(1);
+        self.sprite_fx = None;
+    }
+
     pub fn refresh_sprite_render(&mut self, cx: &mut Context<Self>) {
-        if let Some(mut rgba) = self.sprite.render_current_rgba() {
-            if self.sprite.apply_fx_to_sprite {
-                rgba = cyberpunk_engine::process_state_rgba(&rgba, &self.state);
-            }
-            self.sprite_render = Some(rgba_to_render_image(&rgba));
-        } else {
-            self.sprite_render = None;
-        }
+        self.invalidate_sprite();
+        self.schedule_sprite_fx(cx);
         cx.notify();
     }
 
-    pub fn new_blank_sprite(&mut self, width: u32, height: u32, cx: &mut Context<Self>) {
-        self.sprite.new_blank(width, height);
-        self.status = format!("New sprite {width}×{height}");
-        self.set_zoom(true, 1.0, cx);
+    fn schedule_sprite_fx(&mut self, cx: &mut Context<Self>) {
+        if self.sprite_fx_busy || !self.sprite.active || !self.sprite.apply_fx_to_sprite
+            || self.sprite.stroke_snapshot.is_some() { return; }
+        let Some(doc) = self.sprite.doc.clone() else { return };
+        self.sprite_fx_busy = true;
+        let onion = self.sprite.onion_skin && !self.sprite.playing;
+        let revision = self.sprite_revision;
+        let state = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let frame = cx.background_executor().spawn(async move {
+                let img = if onion {
+                    doc.composite_with_onion_skin(doc.active_frame, 1, 1, 0.35)
+                } else {
+                    doc.composite_frame(doc.active_frame)
+                };
+                cyberpunk_engine::process_state_rgba(&img, &state)
+            }).await;
+            let _ = this.update(cx, |m, cx| {
+                m.sprite_fx_busy = false;
+                if m.sprite_revision == revision {
+                    m.sprite_fx = Some(frame);
+                    m.sprite_revision = m.sprite_revision.wrapping_add(1);
+                    cx.notify();
+                } else {
+                    m.schedule_sprite_fx(cx);
+                }
+            });
+        }).detach();
+    }
+
+    pub fn stop_playback(&mut self) {
+        self.playback_task = None;
+        self.sprite.playing = false;
+    }
+
+    /// One undo step per command, including edits to layer and frame metadata.
+    pub fn edit_sprite(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut cyberpunk_engine::SpriteDocument)) {
+        if self.sprite.stroke_snapshot.is_some() { return; }
+        self.stop_playback();
+        self.sprite.push_undo();
+        if let Some(doc) = self.sprite.doc.as_mut() { edit(doc); }
         self.refresh_sprite_render(cx);
+    }
+
+    pub fn select_tool(&mut self, tool: cyberpunk_engine::Tool, cx: &mut Context<Self>) {
+        if self.sprite.active && self.sprite.stroke_snapshot.is_none() {
+            self.sprite.tool = tool;
+            cx.notify();
+        }
+    }
+
+    pub fn change_frame(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if !self.sprite.active || self.sprite.stroke_snapshot.is_some() { return; }
+        self.stop_playback();
+        if let Some(doc) = &mut self.sprite.doc {
+            doc.active_frame = (doc.active_frame as isize + delta).rem_euclid(doc.frames.len() as isize) as usize;
+        }
+        self.refresh_sprite_render(cx);
+    }
+
+    pub fn new_blank_sprite(&mut self, width: u32, height: u32, cx: &mut Context<Self>) {
+        self.request_sprite(cyberpunk_engine::SpriteDocument::new_blank(width,height,"sprite"),cx);
     }
 
     pub fn convert_image_to_sprite(&mut self, cx: &mut Context<Self>) {
@@ -789,12 +912,13 @@ impl StudioModel {
             .as_ref()
             .map(|i| i.name.clone())
             .unwrap_or_else(|| "sprite".into());
-        self.sprite.from_rgba(loaded.rgba.clone(), &name);
-        self.status = format!("Editing sprite {}×{}", loaded.width(), loaded.height());
-        self.refresh_sprite_render(cx);
+        self.request_sprite(cyberpunk_engine::SpriteDocument::from_rgba(loaded.rgba.clone(),name),cx);
     }
 
     pub fn toggle_sprite_mode(&mut self, cx: &mut Context<Self>) {
+        self.sprite.cancel_stroke();
+        self.sprite.tiled_preview=false;
+        self.set_zoom(true, 1.0, cx);
         if !self.sprite.active {
             if self.sprite.doc.is_none() {
                 if self.backend.session.get().is_some() {
@@ -820,12 +944,19 @@ impl StudioModel {
         if !self.sprite.active {
             return;
         }
+        if self.sprite.stroke_snapshot.is_some() { return; }
+        if self.sprite.doc.as_ref().is_none_or(|d| d.frames.len() < 2) {
+            self.status = "Add a second frame to play the animation".into();
+            cx.notify();
+            return;
+        }
         self.sprite.playing = !self.sprite.playing;
         if !self.sprite.playing {
             self.playback_task = None;
             self.refresh_sprite_render(cx);
             return;
         }
+        self.refresh_sprite_render(cx);
         self.playback_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 let delay_ms = this
@@ -883,53 +1014,12 @@ impl StudioModel {
 
     pub fn toggle_tiled_preview(&mut self, cx: &mut Context<Self>) {
         self.sprite.tiled_preview = !self.sprite.tiled_preview;
+        self.set_zoom(true, 1.0, cx);
         self.status = if self.sprite.tiled_preview {
             "3×3 seamless tile preview ON".into()
         } else {
             "Tile preview OFF".into()
         };
-        cx.notify();
-    }
-
-    pub fn open_aseprite_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let name = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("sprite")
-            .to_string();
-        match std::fs::read(&path).and_then(|bytes| {
-            cyberpunk_engine::decode_aseprite(&bytes, &name)
-                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
-        }) {
-            Ok(doc) => {
-                let (w, h) = (doc.width, doc.height);
-                self.sprite.set_doc(doc);
-                self.status = format!("Opened Aseprite {name} ({w}×{h})");
-                self.refresh_sprite_render(cx);
-            }
-            Err(e) => {
-                self.status = format!("Failed to open Aseprite: {e}");
-                cx.notify();
-            }
-        }
-    }
-
-    pub fn save_aseprite_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(doc) = self.sprite.doc.as_ref() else {
-            self.status = "No sprite open to save".into();
-            cx.notify();
-            return;
-        };
-        match cyberpunk_engine::encode_aseprite(doc)
-            .and_then(|b| crate::export::write_atomic(&path, &b).map_err(|e| e.to_string()))
-        {
-            Ok(()) => {
-                self.status = format!("Saved {}", path.file_name().unwrap_or_default().to_string_lossy());
-            }
-            Err(e) => {
-                self.status = format!("Aseprite save failed: {e}");
-            }
-        }
         cx.notify();
     }
 
@@ -951,6 +1041,7 @@ impl StudioModel {
             Ok(pal) => {
                 let count = pal.len();
                 let csv = pal.to_hex_csv();
+                self.sprite.push_undo();
                 if let Some(doc) = self.sprite.doc.as_mut() {
                     doc.palette = pal;
                 }
@@ -997,20 +1088,20 @@ impl StudioModel {
     }
 
     pub fn schedule_session_save(&mut self, cx: &mut Context<Self>) {
-        let json = self.state.to_json();
-        let doc = SessionDocument {
+        let backend = self.backend.clone();
+        self.session_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(SESSION_DEBOUNCE_MS)).await;
+            let Ok(doc) = this.read_with(cx, |model, _| {
+                let json = model.state.to_json();
+                SessionDocument {
             schema: cyberpunk_engine::SCHEMA_VERSION.into(),
-            image: self.image.as_ref().map(|i| i.path.clone()),
+            image: model.image.as_ref().map(|i| i.path.clone()).filter(|path|!path.is_empty()),
             values: json["values"].as_object().cloned().unwrap_or_default(),
             enabled: json["enabled"].as_object().cloned().unwrap_or_default(),
-            view: self.view.clone(),
-        };
-        let backend = self.backend.clone();
-
-        self.session_task = Some(cx.spawn(async move |_this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(SESSION_DEBOUNCE_MS))
-                .await;
+            order: model.state.order.clone(), mix: model.state.mix.clone(), blend: model.state.blend.clone(),
+            view: model.view.clone(),
+            }
+            }) else { return };
             cx.background_executor()
                 .spawn(async move {
                     let _ = backend.storage.save_session(&doc);
@@ -1035,6 +1126,10 @@ pub fn save_window_size(backend: &Arc<AppState>, width: u32, height: u32) {
         .storage
         .save_window(&crate::storage::WindowState { width, height });
     *last = Some(crate::storage::WindowState { width, height });
+}
+
+fn is_ase(path:&Path)->bool {
+    path.extension().and_then(|e|e.to_str()).is_some_and(|e|e.eq_ignore_ascii_case("ase")||e.eq_ignore_ascii_case("aseprite"))
 }
 
 pub fn is_supported_image_path(path: &Path) -> bool {

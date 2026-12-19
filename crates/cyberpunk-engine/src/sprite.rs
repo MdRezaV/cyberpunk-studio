@@ -4,9 +4,10 @@
 
 use crate::effects::pixel_art::scale_nearest_rgba;
 use crate::palette::Palette;
-use image::{Rgba, RgbaImage};
+use image::RgbaImage;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// Per-layer blend mode used during sprite compositing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -86,7 +87,8 @@ pub struct Layer {
     pub locked: bool,
     pub opacity: f32,
     pub blend_mode: LayerBlendMode,
-    pub cels: Vec<Option<RgbaImage>>,
+    /// Snapshots, duplicated layers and linked frames share pixels until edited.
+    pub cels: Vec<Option<Arc<RgbaImage>>>,
 }
 
 impl Layer {
@@ -106,7 +108,7 @@ impl Layer {
         if frame >= self.cels.len() {
             self.cels.resize(frame + 1, None);
         }
-        self.cels[frame].get_or_insert_with(|| RgbaImage::new(width, height))
+        Arc::make_mut(self.cels[frame].get_or_insert_with(|| Arc::new(RgbaImage::new(width, height))))
     }
 }
 
@@ -218,7 +220,7 @@ impl SpriteDocument {
         let w = width.clamp(1, 2048);
         let h = height.clamp(1, 2048);
         let mut layer = Layer::new(1, "Layer 1", 1);
-        layer.cels[0] = Some(RgbaImage::new(w, h));
+        layer.cels[0] = Some(Arc::new(RgbaImage::new(w, h)));
         Self {
             name: name.into(),
             width: w,
@@ -238,7 +240,7 @@ impl SpriteDocument {
     pub fn from_rgba(image: RgbaImage, name: impl Into<String>) -> Self {
         let (w, h) = image.dimensions();
         let mut layer = Layer::new(1, "Background", 1);
-        layer.cels[0] = Some(image);
+        layer.cels[0] = Some(Arc::new(image));
         Self {
             name: name.into(),
             width: w.max(1),
@@ -277,7 +279,7 @@ impl SpriteDocument {
             .get(self.active_layer)?
             .cels
             .get(self.active_frame)?
-            .as_ref()
+            .as_deref()
     }
 
     pub fn add_layer(&mut self, name: Option<String>) -> usize {
@@ -307,7 +309,7 @@ impl SpriteDocument {
             return false;
         }
         self.layers.remove(idx);
-        self.active_layer = self.active_layer.min(self.layers.len() - 1);
+        self.active_layer = if idx < self.active_layer { self.active_layer - 1 } else { self.active_layer.min(self.layers.len() - 1) };
         true
     }
 
@@ -319,13 +321,18 @@ impl SpriteDocument {
         self.layers.insert(to, layer);
         if self.active_layer == from {
             self.active_layer = to;
+        } else if from < self.active_layer && self.active_layer <= to {
+            self.active_layer -= 1;
+        } else if to <= self.active_layer && self.active_layer < from {
+            self.active_layer += 1;
         }
     }
 
     pub fn flatten_all(&mut self) {
-        let merged = self.composite_frame(self.active_frame);
         let mut layer = Layer::new(self.alloc_layer_id(), "Flattened", self.frames.len());
-        layer.cels[self.active_frame] = Some(merged);
+        for (frame, cel) in layer.cels.iter_mut().enumerate() {
+            *cel = Some(Arc::new(self.composite_frame(frame)));
+        }
         self.layers = vec![layer];
         self.active_layer = 0;
     }
@@ -348,6 +355,10 @@ impl SpriteDocument {
                 layer.cels.push(new_cel);
             }
         }
+        for tag in &mut self.tags {
+            if tag.from_frame >= insert_at { tag.from_frame += 1; }
+            if tag.to_frame >= insert_at { tag.to_frame += 1; }
+        }
         self.active_frame = insert_at;
         insert_at
     }
@@ -364,6 +375,8 @@ impl SpriteDocument {
         }
         self.active_frame = self.active_frame.min(self.frames.len() - 1);
         for tag in &mut self.tags {
+            if tag.from_frame > idx { tag.from_frame -= 1; }
+            if tag.to_frame > idx { tag.to_frame -= 1; }
             let max_f = self.frames.len() - 1;
             tag.from_frame = tag.from_frame.min(max_f);
             tag.to_frame = tag.to_frame.min(max_f).max(tag.from_frame);
@@ -399,7 +412,8 @@ impl SpriteDocument {
         if self.indexed_mode && old_color != new_color {
             for layer in &mut self.layers {
                 for cel in layer.cels.iter_mut().flatten() {
-                    for p in cel.pixels_mut() {
+                    if !cel.pixels().any(|p|p.0==old_color) { continue; }
+                    for p in Arc::make_mut(cel).pixels_mut() {
                         if p.0 == old_color {
                             p.0 = new_color;
                         }
@@ -461,34 +475,31 @@ fn tint_blend_into(dst: &mut RgbaImage, src: &RgbaImage, tint: [u8; 3], opacity:
     for y in 0..h {
         for x in 0..w {
             let s = src.get_pixel(x, y).0;
+            let dst=dst.get_pixel_mut(x,y);
+            dst.0=tint_pixel(dst.0,s,tint,opacity);
+        }
+    }
+}
+
+fn tint_pixel(d:[u8;4],s:[u8;4],tint:[u8;3],opacity:f32)->[u8;4] {
             if s[3] == 0 {
-                continue;
+                return d;
             }
             let sa = (s[3] as f32 / 255.0) * opacity;
             let tr = s[0] as f32 * 0.35 + tint[0] as f32 * 0.65;
             let tg = s[1] as f32 * 0.35 + tint[1] as f32 * 0.65;
             let tb = s[2] as f32 * 0.35 + tint[2] as f32 * 0.65;
-            let d = dst.get_pixel(x, y).0;
+
             let da = d[3] as f32 / 255.0;
             let out_a = sa + da * (1.0 - sa);
             if out_a <= 1e-6 {
-                continue;
+                return d;
             }
             let r = (tr * sa + d[0] as f32 * da * (1.0 - sa)) / out_a;
             let g = (tg * sa + d[1] as f32 * da * (1.0 - sa)) / out_a;
             let b = (tb * sa + d[2] as f32 * da * (1.0 - sa)) / out_a;
-            dst.put_pixel(
-                x,
-                y,
-                Rgba([
-                    r.round().clamp(0.0, 255.0) as u8,
-                    g.round().clamp(0.0, 255.0) as u8,
-                    b.round().clamp(0.0, 255.0) as u8,
-                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
-                ]),
-            );
-        }
-    }
+
+    [r.round() as u8,g.round() as u8,b.round() as u8,(out_a*255.).round() as u8]
 }
 
 /// Porter-Duff source-over composite with blend modes and layer opacity.
@@ -504,15 +515,29 @@ pub fn composite_layer_into(
     for y in 0..h {
         for x in 0..w {
             let s = src.get_pixel(x, y).0;
-            let sa = (s[3] as f32 / 255.0) * opacity;
-            if sa <= 0.0 {
-                continue;
+            if s[3] != 0 {
+                let d = dst.get_pixel_mut(x, y);
+                d.0 = blend_pixel(d.0, s, mode, opacity);
             }
-            let d = dst.get_pixel(x, y).0;
+        }
+    }
+}
+
+#[inline]
+fn blend_pixel(d: [u8; 4], s: [u8; 4], mode: LayerBlendMode, opacity: f32) -> [u8; 4] {
+    if s[3] == 0 { return d; }
+    if opacity == 1.0 && (d[3] == 0 || (mode == LayerBlendMode::Normal && s[3] == 255)) {
+        return s;
+    }
+                let sa = (s[3] as f32 / 255.0) * opacity;
+            if sa <= 0.0 {
+                return d;
+            }
+
             let da = d[3] as f32 / 255.0;
             let out_a = sa + da * (1.0 - sa);
             if out_a <= 1e-6 {
-                continue;
+                return d;
             }
             let mut rgb = [0u8; 3];
             for c in 0..3 {
@@ -541,18 +566,73 @@ pub fn composite_layer_into(
                 let v = (blended * sa + df * da * (1.0 - sa)) / out_a;
                 rgb[c] = (v * 255.0).round().clamp(0.0, 255.0) as u8;
             }
-            dst.put_pixel(
-                x,
-                y,
-                Rgba([
-                    rgb[0],
-                    rgb[1],
-                    rgb[2],
-                    (out_a * 255.0).round().clamp(0.0, 255.0) as u8,
-                ]),
-            );
+            [rgb[0], rgb[1], rgb[2], (out_a * 255.0).round().clamp(0.0, 255.0) as u8]
+}
+
+/// Nearest-neighbor composite for a clipped viewport. The coordinate maps
+/// contain only visible samples, with repeated coordinates at high zoom.
+pub fn sample_frame_at(doc: &SpriteDocument, frame: usize, xs: &[u32], ys: &[u32]) -> RgbaImage {
+    sample_pixels::<false>(doc, frame, None, false, xs, ys)
+}
+
+/// Sample the active frame in BGRA order for display. A processed FX image
+/// overrides the raw layers. Onion skinning only touches visible samples.
+pub fn sample_frame_bgra(doc: &SpriteDocument, source: Option<&RgbaImage>, onion:bool, xs: &[u32], ys: &[u32]) -> RgbaImage {
+    sample_pixels::<true>(doc, doc.active_frame, source, onion, xs, ys)
+}
+
+type Stack<'a> = Vec<(&'a RgbaImage,LayerBlendMode,f32)>;
+
+fn visible_stack(doc:&SpriteDocument,frame:usize)->Stack<'_> {
+    doc.layers.iter().filter(|l| l.visible && l.opacity > 0.0)
+        .filter_map(|l| Some((l.cels.get(frame)?.as_deref()?, l.blend_mode, l.opacity.min(1.0))))
+        .collect()
+}
+
+fn sample_stack(layers:&Stack<'_>,x:u32,y:u32)->[u8;4] {
+    let mut pixel=[0;4];
+    for &(cel,mode,opacity) in layers {
+        if let Some(p)=cel.get_pixel_checked(x,y){
+            pixel=blend_pixel(pixel,p.0,mode,opacity);
         }
     }
+    pixel
+}
+
+fn sample_pixels<const BGRA: bool>(doc: &SpriteDocument, frame: usize, source: Option<&RgbaImage>, onion:bool, xs: &[u32], ys: &[u32]) -> RgbaImage {
+    let layers=visible_stack(doc,frame);
+    let neighbors=(onion && source.is_none() && doc.frames.len()>1).then(||{
+        (visible_stack(doc,frame.wrapping_sub(1)),visible_stack(doc,frame+1))
+    });
+    let mut out = RgbaImage::new(xs.len() as u32, ys.len() as u32);
+    let stride = xs.len() * 4;
+    let data = out.as_mut();
+    for (row, &y) in ys.iter().enumerate() {
+        let offset = row * stride;
+        if row > 0 && ys[row - 1] == y {
+            data.copy_within(offset - stride..offset, offset);
+            continue;
+        }
+        let mut last = None;
+        let mut color = [0; 4];
+        for (&x, dst) in xs.iter().zip(data[offset..].chunks_exact_mut(4)) {
+            if last != Some(x) {
+                last = Some(x);
+                color = if let Some(img) = source {
+                    img.get_pixel_checked(x, y).map_or([0; 4], |p| p.0)
+                } else {
+                    let pixel=sample_stack(&layers,x,y);
+                    if let Some((prev,next))=&neighbors {
+                        let under=tint_pixel([0;4],sample_stack(prev,x,y),[230,90,90],0.35);
+                        let under=tint_pixel(under,sample_stack(next,x,y),[80,180,235],0.35);
+                        blend_pixel(under,pixel,LayerBlendMode::Normal,1.)
+                    } else {pixel}
+                };
+            }
+            if BGRA { dst.copy_from_slice(&[color[2],color[1],color[0],color[3]]); } else { dst.copy_from_slice(&color); }
+        }
+    }
+    out
 }
 
 /// Layout options for sprite sheet packing.

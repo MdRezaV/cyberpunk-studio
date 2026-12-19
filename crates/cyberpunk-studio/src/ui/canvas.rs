@@ -5,8 +5,9 @@
 
 use crate::state::StudioModel;
 use crate::theme;
+use super::viewport::{Viewport,guides};
 use gpui::{
-    canvas, div, fill, img, point, prelude::*, px, size, Bounds, Context, Entity, Hsla,
+    canvas, div, img, point, prelude::*, px, Bounds, Context, Entity,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, RenderImage,
     ScrollEvent, Window,
 };
@@ -20,7 +21,9 @@ pub struct CanvasView {
     model: Entity<StudioModel>,
     pan: Point<Pixels>,
     last_image_path: Option<String>,
-    last_fit: bool,
+    recenter: u64,
+    viewport: Rc<Viewport>,
+    hover: Option<(i32,i32)>,
     dragging_pan: Option<(Point<Pixels>, Point<Pixels>)>,
     drawing_button: Option<bool>, // Some(is_right)
     wiping: bool,
@@ -33,7 +36,9 @@ impl CanvasView {
             model,
             pan: point(px(0.0), px(0.0)),
             last_image_path: None,
-            last_fit: true,
+            recenter: 0,
+            viewport: Viewport::new(),
+            hover: None,
             dragging_pan: None,
             drawing_button: None,
             wiping: false,
@@ -54,7 +59,7 @@ impl CanvasView {
             .unwrap_or((0, 0))
     }
 
-    fn current_scale(&self, cx: &gpui::App) -> (f64, u32, u32) {
+    pub fn current_scale(&self, cx: &gpui::App) -> (f64, u32, u32) {
         let m = self.model.read(cx);
         let (w, h) = self.current_dims(cx);
         let bounds = self.container_bounds.get();
@@ -62,7 +67,11 @@ impl CanvasView {
         let ch = f32::from(bounds.size.height) as f64;
         let fit_scale = if w > 0 && h > 0 && cw > 0.0 && ch > 0.0 {
             let factor = if m.sprite.tiled_preview { 0.30 } else { 0.90 };
-            ((cw / w as f64).min(ch / h as f64) * factor).clamp(0.1, MAX_ZOOM)
+            let fit = ((cw / w as f64).min(ch / h as f64) * factor).min(MAX_ZOOM);
+            if m.sprite.active && fit >= 4. { fit.floor() }
+            else if !m.sprite.active && m.view.mode == "side_by_side" && !m.sprite.tiled_preview {
+                ((cw-48.).max(1.)/2./w as f64).min((ch-56.).max(1.)/h as f64).min(MAX_ZOOM)
+            } else { fit }
         } else {
             1.0
         };
@@ -80,8 +89,11 @@ impl CanvasView {
         let bounds = self.container_bounds.get();
         let left = bounds.origin.x + bounds.size.width / 2.0 + self.pan.x - px(stage_w / 2.0);
         let top = bounds.origin.y + bounds.size.height / 2.0 + self.pan.y - px(stage_h / 2.0);
-        let x = ((f32::from(pos.x - left) as f64) / scale).floor() as i32;
-        let y = ((f32::from(pos.y - top) as f64) / scale).floor() as i32;
+        let x = ((f32::from(pos.x - left.round()) as f64) / scale).floor() as i32;
+        let y = ((f32::from(pos.y - top.round()) as f64) / scale).floor() as i32;
+        if self.drawing_button.is_some() {
+            return Some((x.clamp(0,w as i32-1), y.clamp(0,h as i32-1)));
+        }
         if x < 0 || y < 0 || x >= w as i32 || y >= h as i32 {
             return None;
         }
@@ -94,6 +106,7 @@ impl CanvasView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.drawing_button.is_some() {return;}
         if event.button == MouseButton::Middle {
             self.dragging_pan = Some((event.position, self.pan));
             return;
@@ -104,11 +117,33 @@ impl CanvasView {
         {
             if let Some((px_x, px_y)) = self.screen_to_pixel(event.position, cx) {
                 let is_right = event.button == MouseButton::Right;
-                self.drawing_button = Some(is_right);
-                self.model.update(cx, |m, cx| {
-                    m.sprite.begin_stroke(px_x, px_y, is_right);
-                    m.refresh_sprite_render(cx);
+                self.hover = Some((px_x,px_y));
+                let started = self.model.update(cx, |m, cx| {
+                    use cyberpunk_engine::Tool;
+                    if m.sprite.playing { m.stop_playback(); cx.notify(); }
+                    if !event.modifiers.alt && !m.sprite.can_paint() && !matches!(m.sprite.tool,Tool::Marquee|Tool::Lasso|Tool::Eyedropper) {
+                        m.status = "Unlock or show the layer to draw".into();
+                        cx.notify();
+                        return false;
+                    }
+                    if event.modifiers.alt {
+                        let tool = m.sprite.tool;
+                        m.sprite.tool = Tool::Eyedropper;
+                        m.sprite.begin_stroke(px_x, px_y, is_right);
+                        m.sprite.tool = tool;
+                    } else {
+                        m.sprite.begin_stroke(px_x, px_y, is_right);
+                    }
+                    if m.sprite.stroke_snapshot.is_some() {
+                        m.invalidate_sprite();
+                        true
+                    } else {
+                        cx.notify();
+                        false
+                    }
                 });
+                self.drawing_button = started.then_some(is_right);
+                cx.notify();
                 return;
             }
         }
@@ -116,19 +151,28 @@ impl CanvasView {
         if event.button != MouseButton::Left {
             return;
         }
-        if self.model.read(cx).eyedropper {
+        if !sprite_active && self.model.read(cx).eyedropper {
             let (scale, w, h) = self.current_scale(cx);
             if w > 0 && h > 0 {
                 let stage_w = (w as f64 * scale) as f32;
                 let stage_h = (h as f64 * scale) as f32;
                 let bounds = self.container_bounds.get();
-                let left =
-                    bounds.origin.x + bounds.size.width / 2.0 + self.pan.x - px(stage_w / 2.0);
-                let top =
-                    bounds.origin.y + bounds.size.height / 2.0 + self.pan.y - px(stage_h / 2.0);
-                let u = (f32::from(event.position.x - left) / stage_w).clamp(0.0, 1.0);
-                let v = (f32::from(event.position.y - top) / stage_h).clamp(0.0, 1.0);
-                self.model.update(cx, |m, cx| m.pick_color_at(u, v, cx));
+                let m=self.model.read(cx);
+                let dx=f32::from(event.position.x-bounds.center().x-self.pan.x);
+                let dy=f32::from(event.position.y-bounds.center().y-self.pan.y);
+                let split=m.view.mode=="side_by_side" && !m.sprite.tiled_preview;
+                let mut u=if split {
+                    if dx<0. {1.+(dx+8.)/stage_w} else {(dx-8.)/stage_w}
+                } else {dx/stage_w+0.5};
+                let mut v=(dy+if split {12.}else{0.})/stage_h+0.5;
+                if m.sprite.tiled_preview && (-1.0..2.).contains(&u) && (-1.0..2.).contains(&v) {
+                    u=u.rem_euclid(1.);
+                    v=v.rem_euclid(1.);
+                }
+                let original=!m.sprite.tiled_preview && (m.view.mode=="original" || (m.view.mode=="wipe" && u<m.view.wipe as f32) || (split && dx<0.));
+                if (0.0..1.).contains(&u) && (0.0..1.).contains(&v) {
+                    self.model.update(cx, |m, cx| m.pick_color_at(u,v,original,cx));
+                }
             }
             return;
         }
@@ -143,24 +187,18 @@ impl CanvasView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.model.read(cx).sprite.active {
+        if self.model.read(cx).sprite.active && self.dragging_pan.is_none() {
             let hover = self.screen_to_pixel(event.position, cx);
-            if let Some(is_right) = self.drawing_button {
-                if let Some((px_x, px_y)) = hover {
-                    self.model.update(cx, |m, cx| {
-                        m.sprite.hover_pixel = Some((px_x, px_y));
-                        m.sprite.continue_stroke(px_x, px_y, is_right);
-                        m.refresh_sprite_render(cx);
-                    });
-                }
-                return;
-            }
-            if hover != self.model.read(cx).sprite.hover_pixel {
-                self.model.update(cx, |m, cx| {
-                    m.sprite.hover_pixel = hover;
-                    cx.notify();
+            if self.hover == hover { return; }
+            self.hover = hover;
+            if let (Some(is_right),Some((x,y))) = (self.drawing_button, hover) {
+                self.model.update(cx, |m, _| {
+                    m.sprite.continue_stroke(x,y,is_right);
+                    m.invalidate_sprite();
                 });
             }
+            cx.notify();
+            return;
         }
 
         if self.wiping {
@@ -187,12 +225,19 @@ impl CanvasView {
 
     fn on_mouse_up(
         &mut self,
-        _event: &MouseUpEvent,
+        event: &MouseUpEvent,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.drawing_button.take().is_some() {
+        if let Some(right) = self.drawing_button {
+            if event.button != if right {MouseButton::Right} else {MouseButton::Left} {return;}
+            let endpoint = self.screen_to_pixel(event.position,cx);
+            self.drawing_button = None;
+            self.hover = self.screen_to_pixel(event.position,cx);
             self.model.update(cx, |m, cx| {
+                if let Some((x,y)) = endpoint {
+                    m.sprite.continue_stroke(x,y,right);
+                }
                 m.sprite.end_stroke();
                 m.refresh_sprite_render(cx);
             });
@@ -202,6 +247,8 @@ impl CanvasView {
     }
 
     fn on_scroll(&mut self, event: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.drawing_button.is_some() {return;}
+        self.hover = None;
         let delta = event.delta.pixel_delta(px(24.0));
         let dy = f32::from(delta.y);
         if dy.abs() < f32::EPSILON {
@@ -211,8 +258,8 @@ impl CanvasView {
         if w == 0 {
             return;
         }
-        let factor = if dy > 0.0 { 1.2 } else { 1.0 / 1.2 };
-        let next = (scale * factor).clamp(0.1, MAX_ZOOM);
+        let factor = 1.2_f64.powf((dy as f64 / 24.).clamp(-2.,2.));
+        let next = (scale * factor).clamp(0.001, MAX_ZOOM);
         if (next - scale).abs() < 1e-6 {
             return;
         }
@@ -238,156 +285,6 @@ impl CanvasView {
     }
 }
 
-/// Draw a transparency checkerboard via GPUI quads.
-fn render_checkerboard(w: f32, h: f32, cell: f32) -> impl IntoElement {
-    canvas(
-        move |_bounds, _, _| {},
-        move |bounds, _, window, _cx| {
-            let cell = cell.max(4.0);
-            let light: Hsla = gpui::rgb(0x3a3033).into();
-            let dark: Hsla = gpui::rgb(0x282022).into();
-            let cols = (w / cell).ceil() as usize;
-            let rows = (h / cell).ceil() as usize;
-            // Cap quad count on huge canvases by enlarging cell size
-            let step = if cols * rows > 4096 { 2usize } else { 1usize };
-            let eff_cell = cell * step as f32;
-            let cols = (w / eff_cell).ceil() as usize;
-            let rows = (h / eff_cell).ceil() as usize;
-            for r in 0..rows {
-                for c in 0..cols {
-                    let color = if (r + c) % 2 == 0 { light } else { dark };
-                    let x0 = bounds.origin.x + px(c as f32 * eff_cell);
-                    let y0 = bounds.origin.y + px(r as f32 * eff_cell);
-                    let cw = eff_cell.min(w - c as f32 * eff_cell).max(0.0);
-                    let ch = eff_cell.min(h - r as f32 * eff_cell).max(0.0);
-                    window.paint_quad(fill(Bounds::new(point(x0, y0), size(px(cw), px(ch))), color));
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// Draw pixel grid & symmetry guide lines on top of the canvas.
-fn render_grid_and_guides(
-    img_w: u32,
-    img_h: u32,
-    stage_w: f32,
-    stage_h: f32,
-    grid_size: u32,
-    sym_h: bool,
-    sym_v: bool,
-    hover: Option<(i32, i32)>,
-) -> impl IntoElement {
-    canvas(
-        move |_bounds, _, _| {},
-        move |bounds, _, window, _cx| {
-            if img_w == 0 || img_h == 0 {
-                return;
-            }
-            let px_w = stage_w / img_w as f32;
-            let px_h = stage_h / img_h as f32;
-
-            // Grid overlay (only draw 1px grid when zoomed enough to see pixels cleanly)
-            let eff_grid = if grid_size == 1 && px_w < 4.0 {
-                0
-            } else {
-                grid_size
-            };
-            if eff_grid > 0 {
-                let minor: Hsla = gpui::rgba(0xf5e6d824).into();
-                let major: Hsla = gpui::rgba(0xe5a58055).into();
-                let mut x = eff_grid;
-                while x < img_w {
-                    let is_major = eff_grid == 1 && x % 8 == 0;
-                    let lx = bounds.origin.x + px(x as f32 * px_w);
-                    window.paint_quad(fill(
-                        Bounds::new(point(lx, bounds.origin.y), size(px(1.0), px(stage_h))),
-                        if is_major { major } else { minor },
-                    ));
-                    x += eff_grid;
-                }
-                let mut y = eff_grid;
-                while y < img_h {
-                    let is_major = eff_grid == 1 && y % 8 == 0;
-                    let ly = bounds.origin.y + px(y as f32 * px_h);
-                    window.paint_quad(fill(
-                        Bounds::new(point(bounds.origin.x, ly), size(px(stage_w), px(1.0))),
-                        if is_major { major } else { minor },
-                    ));
-                    y += eff_grid;
-                }
-            }
-
-            // Symmetry center guides
-            let guide: Hsla = gpui::rgba(0x91b4c7aa).into();
-            if sym_h {
-                let cx = bounds.origin.x + px(stage_w / 2.0);
-                window.paint_quad(fill(
-                    Bounds::new(point(cx, bounds.origin.y), size(px(1.5), px(stage_h))),
-                    guide,
-                ));
-            }
-            if sym_v {
-                let cy = bounds.origin.y + px(stage_h / 2.0);
-                window.paint_quad(fill(
-                    Bounds::new(point(bounds.origin.x, cy), size(px(stage_w), px(1.5))),
-                    guide,
-                ));
-            }
-
-            // Hover pixel reticle
-            if let Some((hx, hy)) = hover {
-                if hx >= 0 && hy >= 0 && hx < img_w as i32 && hy < img_h as i32 && px_w >= 2.0 {
-                    let rx = bounds.origin.x + px(hx as f32 * px_w);
-                    let ry = bounds.origin.y + px(hy as f32 * px_h);
-                    let c: Hsla = gpui::rgba(0xe5a580dd).into();
-                    window.paint_quad(fill(Bounds::new(point(rx, ry), size(px(px_w), px(1.0))), c));
-                    window.paint_quad(fill(
-                        Bounds::new(point(rx, ry + px(px_h - 1.0)), size(px(px_w), px(1.0))),
-                        c,
-                    ));
-                    window.paint_quad(fill(Bounds::new(point(rx, ry), size(px(1.0), px(px_h))), c));
-                    window.paint_quad(fill(
-                        Bounds::new(point(rx + px(px_w - 1.0), ry), size(px(1.0), px(px_h))),
-                        c,
-                    ));
-                }
-            }
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-fn render_tiled_3x3(image: Arc<RenderImage>, stage_w: f32, stage_h: f32) -> impl IntoElement {
-    div()
-        .relative()
-        .w(px(stage_w * 3.0))
-        .h(px(stage_h * 3.0))
-        .flex()
-        .flex_col()
-        .children((0..3).map(move |row| {
-            let im = image.clone();
-            div()
-                .flex()
-                .flex_row()
-                .children((0..3).map(move |col| {
-                    let is_center = row == 1 && col == 1;
-                    div()
-                        .relative()
-                        .w(px(stage_w))
-                        .h(px(stage_h))
-                        .when(!is_center, |el| el.opacity(0.68))
-                        .when(is_center, |el| {
-                            el.border_1().border_color(theme::primary())
-                        })
-                        .child(img(im.clone()).w(px(stage_w)).h(px(stage_h)))
-                }))
-        }))
-}
-
 impl Render for CanvasView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (
@@ -395,16 +292,13 @@ impl Render for CanvasView {
             image_path,
             mode,
             wipe,
-            fit,
             original,
             preview,
             sprite_active,
-            sprite_render,
+
             grid_size,
             tiled_preview,
-            sym_h,
-            sym_v,
-            hover_px,
+
             checkerboard,
         ) = {
             let m = self.model.read(cx);
@@ -413,16 +307,13 @@ impl Render for CanvasView {
                 m.image.as_ref().map(|i| i.path.clone()),
                 m.view.mode.clone(),
                 m.view.wipe,
-                m.view.fit,
                 m.original_image.clone(),
                 m.preview_image.clone(),
                 m.sprite.active && m.sprite.doc.is_some(),
-                m.sprite_render.clone(),
+
                 m.sprite.grid_size,
                 m.sprite.tiled_preview,
-                m.sprite.symmetry.horizontal,
-                m.sprite.symmetry.vertical,
-                m.sprite.hover_pixel,
+
                 m.sprite.checkerboard,
             )
         };
@@ -431,68 +322,31 @@ impl Render for CanvasView {
             self.last_image_path = image_path;
             self.pan = point(px(0.0), px(0.0));
         }
-        if fit && !self.last_fit {
-            self.pan = point(px(0.0), px(0.0));
+        let m = self.model.read(cx);
+        if self.recenter != m.recenter {
+            self.recenter = m.recenter;
+            self.pan = Default::default();
+            self.hover = None;
         }
-        self.last_fit = fit;
-
+        if m.sprite.stroke_snapshot.is_none() { self.drawing_button = None; }
+        let bounds_cell = self.container_bounds.clone();
+        let entity = cx.entity_id();
+        let measure = canvas(move |bounds, window, _| {
+            if bounds_cell.replace(bounds) != bounds {
+                window.on_next_frame(move|_,cx|cx.notify(entity));
+            }
+        }, |_,_,_,_| {}).absolute().inset_0();
         if !has_image && !sprite_active {
-            return div()
-                .flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .bg(theme::bg())
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(8.0))
-                        .px(px(28.0))
-                        .py(px(22.0))
-                        .bg(theme::surface())
-                        .border_2()
-                        .border_color(theme::border())
-                        .shadow(theme::pixel_shadow())
-                        .child(
-                            div()
-                                .text_size(px(14.0))
-                                .font_weight(gpui::FontWeight::BOLD)
-                                .text_color(theme::fg())
-                                .child("NO IMAGE OPEN"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(12.0))
-                                .text_color(theme::muted_fg())
-                                .child("Open a photo/Aseprite file, drop one here, or click New Sprite."),
-                        ),
-                )
+            return div().relative().size_full().overflow_hidden()
+                .child(measure).child(self.viewport.pattern(false))
+                .child(welcome(&self.model, m.sprite.doc.is_some()))
                 .into_any_element();
         }
-
+        let hover_px = self.hover;
         let (scale, w, h) = self.current_scale(cx);
         let stage_w = (w as f64 * scale) as f32;
         let stage_h = (h as f64 * scale) as f32;
-        let bounds_now = self.container_bounds.get();
-        let (split_w, split_h) = if fit && w > 0 && h > 0 {
-            let cw = f32::from(bounds_now.size.width) as f64;
-            let ch = f32::from(bounds_now.size.height) as f64;
-            let s = ((cw - 48.0) / 2.0 / w as f64)
-                .min((ch - 56.0) / h as f64)
-                .max(0.05);
-            ((w as f64 * s) as f32, (h as f64 * s) as f32)
-        } else {
-            (stage_w, stage_h)
-        };
-        let processed = if sprite_active {
-            sprite_render.clone()
-        } else {
-            preview.or_else(|| original.clone())
-        };
-
-        let bounds_cell = self.container_bounds.clone();
+        let processed = preview.or_else(|| original.clone());
         let pan = self.pan;
         let show_hist = self.model.read(cx).show_histogram && !sprite_active;
         let hist = if show_hist {
@@ -507,8 +361,9 @@ impl Render for CanvasView {
             .size_full()
             .overflow_hidden()
             .bg(theme::bg())
-            .when(!sprite_active, |el| el.cursor_grab())
-            .when(sprite_active, |el| el.cursor_crosshair())
+            .child(self.viewport.pattern(false))
+            .when(!sprite_active && !m.eyedropper, |el| el.cursor_grab())
+            .when(sprite_active || m.eyedropper, |el| el.cursor_crosshair())
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
@@ -516,18 +371,14 @@ impl Render for CanvasView {
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                if !*inside && this.hover.take().is_some() { cx.notify(); }
+            }))
             .on_scroll(cx.listener(Self::on_scroll))
-            // Measure container bounds on every frame
-            .child(
-                canvas(
-                    move |bounds, _window, _cx| {
-                        bounds_cell.set(bounds);
-                    },
-                    |_bounds, _, _window, _cx| {},
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .child(measure)
             // Centered & panned stage
             .child(
                 div()
@@ -539,69 +390,29 @@ impl Render for CanvasView {
                     .child(
                         div()
                             .relative()
+                            .flex_shrink_0()
                             .left(pan.x)
                             .top(pan.y)
-                            .child(if sprite_active {
-                                if tiled_preview {
-                                    if let Some(im) = sprite_render.clone() {
-                                        div()
-                                            .relative()
-                                            .when(checkerboard, |el| {
-                                                el.child(render_checkerboard(
-                                                    stage_w * 3.0,
-                                                    stage_h * 3.0,
-                                                    10.0,
-                                                ))
-                                            })
-                                            .child(render_tiled_3x3(im, stage_w, stage_h))
-                                            .into_any_element()
+                            .child(if sprite_active || tiled_preview {
+                                let n = if tiled_preview { 3 } else { 1 };
+                                let mut stage = div().relative().w(px(stage_w*n as f32)).h(px(stage_h*n as f32))
+                                    .bg(theme::input_bg()).shadow(theme::pixel_shadow())
+                                    .when(checkerboard, |el| el.child(self.viewport.pattern(true)));
+                                for i in 0..n*n {
+                                    let center = i == n*n/2;
+                                    let tile = div().absolute().left(px(stage_w*(i%n) as f32)).top(px(stage_h*(i/n) as f32))
+                                        .w(px(stage_w)).h(px(stage_h))
+                                        .when(!center, |el| el.opacity(0.52));
+                                    let tile = if sprite_active {
+                                        tile.child(self.viewport.pixels(&self.model,i))
                                     } else {
-                                        div().into_any_element()
-                                    }
-                                } else {
-                                    div()
-                                        .relative()
-                                        .w(px(stage_w))
-                                        .h(px(stage_h))
-                                        .border_2()
-                                        .border_color(theme::border())
-                                        .shadow(theme::pixel_shadow())
-                                        .when(checkerboard, |el| {
-                                            el.child(render_checkerboard(stage_w, stage_h, 8.0))
-                                        })
-                                        .when_some(sprite_render, |el, im| {
-                                            el.child(
-                                                img(im)
-                                                    .absolute()
-                                                    .inset_0()
-                                                    .w(px(stage_w))
-                                                    .h(px(stage_h)),
-                                            )
-                                        })
-                                        .child(render_grid_and_guides(
-                                            w, h, stage_w, stage_h, grid_size, sym_h, sym_v,
-                                            hover_px,
-                                        ))
-                                        .into_any_element()
+                                        tile.when_some(processed.clone(), |el,im| el.child(img(im).size_full()))
+                                    };
+                                    stage = stage.child(tile.when(center, |el| el.child(guides(&self.model,w,h,hover_px))));
                                 }
-                            } else if tiled_preview {
-                                if let Some(im) = processed.clone() {
-                                    div()
-                                        .relative()
-                                        .when(checkerboard, |el| {
-                                            el.child(render_checkerboard(
-                                                stage_w * 3.0,
-                                                stage_h * 3.0,
-                                                12.0,
-                                            ))
-                                        })
-                                        .child(render_tiled_3x3(im, stage_w, stage_h))
-                                        .into_any_element()
-                                } else {
-                                    div().into_any_element()
-                                }
+                                stage.into_any_element()
                             } else if mode == "side_by_side" {
-                                render_side_by_side(original, processed, split_w, split_h)
+                                render_side_by_side(original, processed, stage_w, stage_h)
                                     .into_any_element()
                             } else {
                                 self.render_single_stage(
@@ -634,9 +445,9 @@ impl Render for CanvasView {
                             .bg(theme::surface())
                             .border_2()
                             .border_color(theme::border())
-                            .text_size(px(10.0))
+                            .text_size(px(13.0))
                             .text_color(theme::secondary())
-                            .child(format!("X:{hx} Y:{hy}  {}%", (scale * 100.0).round() as i32)),
+                            .child(format!("X {hx}   Y {hy}")),
                     )
                 })
             })
@@ -659,9 +470,9 @@ impl Render for CanvasView {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(9.0))
+                                .text_size(px(12.0))
                                 .text_color(theme::secondary())
-                                .child("HISTOGRAM (RGB / LUMA)"),
+                                .child("Histogram   RGB / Luma"),
                         )
                         .child(
                             div()
@@ -713,7 +524,7 @@ impl CanvasView {
             .w(px(stage_w))
             .h(px(stage_h))
             .when(checkerboard, |el| {
-                el.child(render_checkerboard(stage_w, stage_h, 8.0))
+                el.child(self.viewport.pattern(true))
             })
             .when(mode != "processed", |el| {
                 el.when_some(original, |el, orig| {
@@ -785,9 +596,7 @@ impl CanvasView {
                 )
             })
             .when(grid_size > 0, |el| {
-                el.child(render_grid_and_guides(
-                    img_w, img_h, stage_w, stage_h, grid_size, false, false, None,
-                ))
+                el.child(guides(&self.model, img_w, img_h, None))
             })
     }
 }
@@ -798,8 +607,8 @@ fn render_side_by_side(
     frame_w: f32,
     frame_h: f32,
 ) -> impl IntoElement {
-    let half_w = frame_w.max(32.0);
-    let half_h = frame_h.max(32.0);
+    let half_w = frame_w.max(1.0);
+    let half_h = frame_h.max(1.0);
 
     div()
         .flex()
@@ -837,4 +646,40 @@ fn frame_box(
                 .text_color(theme::secondary())
                 .child(label),
         )
+}
+
+fn welcome(model: &Entity<StudioModel>, has_sprite:bool) -> impl IntoElement {
+    use super::controls::{button,icon,primary,Icon};
+    use crate::actions::{OpenImage,NewSprite,ToggleSpriteMode};
+    let model = model.clone();
+    div().flex().flex_col().items_center().justify_center().size_full()
+        .child(img(theme::welcome_art()).w(px(330.)).h(px(195.)).flex_shrink_0())
+        .child(div().mt(px(14.)).text_size(px(26.)).child("Start creating"))
+        .child(div().mt(px(4.)).text_color(theme::muted_fg()).text_size(px(15.)).child("Drop an image or Aseprite file here"))
+        .child(div().mt(px(24.)).flex().items_center().gap(px(12.))
+            .child(primary("welcome-open").h(px(40.)).px(px(17.)).text_size(px(15.))
+                .child(icon(Icon::Open,theme::primary_fg())).child("Open file")
+                .on_click(|_,w,cx|w.dispatch_action(Box::new(OpenImage),cx)))
+            .child(button("welcome-new",false).h(px(40.)).px(px(17.)).text_size(px(15.)).border_1().border_color(theme::border())
+                .child(icon(Icon::New,theme::primary())).child("New sprite")
+                .on_click(|_,w,cx|w.dispatch_action(Box::new(NewSprite),cx))))
+        .child(div().id("example").mt(px(18.)).cursor_pointer().text_color(theme::primary()).hover(|s|s.text_color(theme::fg()))
+            .on_click(move|_,w,cx|{
+                if has_sprite { w.dispatch_action(Box::new(ToggleSpriteMode),cx); return; }
+                model.update(cx,|m,cx|{
+                    let art = theme::mascot();
+                    let mut palette = cyberpunk_engine::Palette::new("Byte",vec![]);
+                    for p in art.pixels() {
+                        if p[3]>0 && !palette.colors.contains(&p.0) {palette.add_color(p.0);}
+                    }
+                    palette.colors.sort_by_key(|[r,g,b,_]|*r as u32 + *g as u32 + *b as u32);
+                    m.sprite.from_rgba(art,"Byte");
+                    m.sprite.doc.as_mut().unwrap().palette=palette;
+                    m.sprite.grid_size=0;
+                    m.status="Editing the example sprite".into();
+                    m.set_zoom(true,1.,cx);
+                    m.refresh_sprite_render(cx);
+                });
+            })
+            .child(if has_sprite {"Return to your sprite"} else {"Edit this example sprite"}))
 }

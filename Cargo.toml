@@ -31,3 +31,7 @@ opt-level = 3
 
 [profile.dev.package.swash]
 opt-level = 3
+
+# Layout and text shaping are on the interactive path even in local builds.
+[profile.dev.package.gpui]
+opt-level = 2

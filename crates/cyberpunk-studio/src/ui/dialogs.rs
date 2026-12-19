@@ -48,6 +48,7 @@ impl PresetDialog {
             ti
         });
         let sub = cx.subscribe_in(&input, window, |this, _input, event, window, cx| {
+            cx.notify();
             if let TextInputEvent::Submitted(_) = event {
                 this.confirm(window, cx);
             }
@@ -101,7 +102,7 @@ impl Render for PresetDialog {
         div()
             .id("preset-dialog-backdrop")
             .absolute()
-            .inset_0()
+            .inset_0().occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -112,7 +113,7 @@ impl Render for PresetDialog {
                     .w(px(360.0))
                     .p(px(20.0))
                     .bg(theme::surface())
-                    .border_2()
+                    .border_1()
                     .border_color(theme::border())
                     .shadow(theme::pixel_shadow())
                     .flex()
@@ -125,14 +126,14 @@ impl Render for PresetDialog {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
+                                    .text_size(px(18.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme::fg())
                                     .child(title),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::muted_fg())
                                     .child(desc),
                             ),
@@ -144,7 +145,7 @@ impl Render for PresetDialog {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::muted_fg())
                                     .child("Preset name"),
                             )
@@ -161,12 +162,12 @@ impl Render for PresetDialog {
                                     .h(px(30.0))
                                     .px(px(12.0))
                                     .bg(theme::bg())
-                                    .border_2()
+                                    .border_1()
                                     .border_color(theme::border())
                                     .shadow(theme::pixel_shadow_sm())
                                     .flex()
                                     .items_center()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme::muted_fg())
                                     .cursor_pointer()
                                     .hover(|s| {
@@ -184,7 +185,7 @@ impl Render for PresetDialog {
                                     .id("preset-confirm")
                                     .h(px(30.0))
                                     .px(px(14.0))
-                                    .border_2()
+                                    .border_1()
                                     .border_color(if valid {
                                         theme::primary()
                                     } else {
@@ -192,7 +193,7 @@ impl Render for PresetDialog {
                                     })
                                     .flex()
                                     .items_center()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .bg(if valid {
                                         theme::primary()
@@ -244,7 +245,7 @@ impl ExportFormatKind {
             Self::Bmp => "BMP",
             Self::GifLoop => "GIF",
             Self::SpriteSheet => "Sheet",
-            Self::Aseprite => "ASE",
+            Self::Aseprite => "Aseprite",
         }
     }
 
@@ -271,6 +272,7 @@ pub struct ExportDialog {
     target: Option<PathBuf>,
     confirm_overwrite: Option<PathBuf>,
     busy: bool,
+    message: Option<String>,
     dragging_quality: bool,
     quality_bounds: Rc<Cell<Bounds<Pixels>>>,
     on_close: Box<dyn Fn(&mut Window, &mut gpui::App)>,
@@ -279,19 +281,21 @@ pub struct ExportDialog {
 impl ExportDialog {
     pub fn new(
         model: Entity<StudioModel>,
+        save_sprite: bool,
         on_close: impl Fn(&mut Window, &mut gpui::App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
         let settings = model.read(cx).settings.clone();
         Self {
             model,
-            format: ExportFormatKind::Png,
+            format: if save_sprite {ExportFormatKind::Aseprite} else { ExportFormatKind::Png },
             scale: ExportScale::X1,
             quality: settings.export_quality.clamp(10, 100),
             preserve_exif: settings.preserve_exif,
             target: None,
             confirm_overwrite: None,
             busy: false,
+            message:None,
             dragging_quality: false,
             quality_bounds: Rc::new(Cell::new(Bounds::default())),
             on_close: Box::new(on_close),
@@ -300,7 +304,12 @@ impl ExportDialog {
 
     fn suggested_name(&self, cx: &gpui::App) -> String {
         let ext = self.format.ext();
-        if let Some(img) = &self.model.read(cx).image {
+        let model=self.model.read(cx);
+        if model.sprite.active {
+            let name=model.sprite.doc.as_ref().map(|d|d.name.as_str()).unwrap_or("sprite");
+            let stem=std::path::Path::new(name).file_stem().unwrap_or_default().to_string_lossy();
+            format!("{stem}.{ext}")
+        } else if let Some(img) = &model.image {
             let stem = PathBuf::from(&img.name)
                 .file_stem()
                 .map(|s| s.to_string_lossy().to_string())
@@ -312,6 +321,8 @@ impl ExportDialog {
     }
 
     fn choose_target(&mut self, cx: &mut Context<Self>) {
+        if self.busy {return;}
+        self.confirm_overwrite=None;
         let suggested = self.suggested_name(cx);
         let ext = self.format.ext();
         let label = self.format.label();
@@ -335,7 +346,10 @@ impl ExportDialog {
             if let Some(file) = dialog.save_file().await {
                 let path = file.path().to_path_buf();
                 let _ = this.update(cx, |dlg, cx| {
+                    let mut path=path;
+                    if path.extension().is_none_or(|e|!e.eq_ignore_ascii_case(ext)) {path.set_extension(ext);}
                     dlg.target = Some(path);
+                    dlg.message=None;
                     cx.notify();
                 });
             }
@@ -348,7 +362,7 @@ impl ExportDialog {
             self.choose_target(cx);
             return;
         };
-        if path.exists() {
+        if path.exists() || (self.format==ExportFormatKind::SpriteSheet && path.with_extension("json").exists()) {
             self.confirm_overwrite = Some(path);
             cx.notify();
             return;
@@ -357,6 +371,7 @@ impl ExportDialog {
     }
 
     fn write_export(&mut self, path: PathBuf, _window: &mut Window, cx: &mut Context<Self>) {
+        self.message=None;
         self.busy = true;
         cx.notify();
 
@@ -472,6 +487,7 @@ impl ExportDialog {
                             .parent()
                             .map(|p| p.to_string_lossy().to_string());
                         model.update(cx, |m, cx| {
+                            if format_kind==ExportFormatKind::Aseprite {m.sprite.mark_saved();}
                             m.status = format!(
                                 "Exported to {} ({} kB)",
                                 info.path,
@@ -480,10 +496,13 @@ impl ExportDialog {
                             m.update_export_settings(quality, preserve_exif, parent);
                             cx.notify();
                         });
+                        dlg.message=Some("File saved".into());
                         dlg.target = None;
                         cx.notify();
                     }
                     Err(err) => {
+                        dlg.message=Some(format!("Export failed — {err}"));
+                        cx.notify();
                         model.update(cx, |m, cx| {
                             m.status = format!("Export failed: {err}");
                             cx.notify();
@@ -513,14 +532,18 @@ impl Render for ExportDialog {
             let m = self.model.read(cx);
             m.image.is_some() || m.sprite.doc.is_some()
         };
-        let quality_applies = self.format != ExportFormatKind::Png;
+        let sprite=self.model.read(cx).sprite.active;
+        let quality_applies=matches!(self.format,ExportFormatKind::Jpeg|ExportFormatKind::Webp);
+        let exif=!sprite && matches!(self.format,ExportFormatKind::Png|ExportFormatKind::Webp|ExportFormatKind::Jpeg);
+        let integer_only=matches!(self.format,ExportFormatKind::SpriteSheet|ExportFormatKind::GifLoop);
+        let scalable=self.format!=ExportFormatKind::Aseprite && (sprite || self.format!=ExportFormatKind::GifLoop);
         let q_ratio = ((self.quality as f32 - 10.0) / 90.0).clamp(0.0, 1.0);
         let q_bounds = self.quality_bounds.clone();
 
         div()
             .id("export-dialog-backdrop")
             .absolute()
-            .inset_0()
+            .inset_0().occlude()
             .flex()
             .items_center()
             .justify_center()
@@ -528,10 +551,10 @@ impl Render for ExportDialog {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
-                    .w(px(420.0))
+                    .id("export-options").max_h(gpui::relative(0.94)).overflow_y_scroll().w(px(532.0))
                     .p(px(20.0))
                     .bg(theme::surface())
-                    .border_2()
+                    .border_1()
                     .border_color(theme::border())
                     .shadow(theme::pixel_shadow())
                     .flex()
@@ -544,16 +567,23 @@ impl Render for ExportDialog {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
+                                    .text_size(px(18.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(theme::fg())
-                                    .child("Export image"),
+                                    .child(if self.format==ExportFormatKind::Aseprite {"Save sprite"}else{"Export image"}),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::muted_fg())
-                                    .child("The image is rendered at the full resolution of the source."),
+                                    .child(match self.format{
+                                        ExportFormatKind::Aseprite=>"Save editable layers, frames, tags and palette without FX.",
+                                        ExportFormatKind::SpriteSheet=>"Write a PNG strip and JSON atlas without FX.",
+                                        ExportFormatKind::GifLoop if sprite=>"Loop the animation using the timeline durations.",
+                                        ExportFormatKind::GifLoop=>"Create a 12-frame FX loop at 10 fps.",
+                                        _ if sprite=>"Export the current frame without guides or onion skin.",
+                                        _=>"Render the original image with your effect stack.",
+                                    }),
                             ),
                     )
                     // Format selector
@@ -564,7 +594,7 @@ impl Render for ExportDialog {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::muted_fg())
                                     .child("Format"),
                             )
@@ -581,14 +611,15 @@ impl Render for ExportDialog {
                                         ExportFormatKind::Aseprite,
                                     ]
                                     .into_iter()
+                                    .filter(|fmt|sprite || !matches!(fmt,ExportFormatKind::Aseprite|ExportFormatKind::SpriteSheet))
                                     .enumerate()
                                     .map(|(i, fmt)| {
                                         let active = self.format == fmt;
                                         div()
                                             .id(SharedString::from(format!("fmt-{i}")))
-                                            .flex_1()
+                                            .flex_1().min_w(px(if fmt==ExportFormatKind::Aseprite {78.}else{45.}))
                                             .h(px(30.0))
-                                            .border_2()
+                                            .border_1()
                                             .border_color(if active {
                                                 theme::primary()
                                             } else {
@@ -602,7 +633,7 @@ impl Render for ExportDialog {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(11.0))
+                                            .text_size(px(13.0))
                                             .font_weight(gpui::FontWeight::MEDIUM)
                                             .whitespace_nowrap()
                                             .text_color(if active {
@@ -612,7 +643,12 @@ impl Render for ExportDialog {
                                             })
                                             .cursor_pointer()
                                             .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                                if this.busy || this.format==fmt {return;}
                                                 this.format = fmt;
+                                                this.message=None;
+                                                this.target=None;
+                                                this.confirm_overwrite=None;
+                                                this.scale=ExportScale::X1;
                                                 cx.notify();
                                             }))
                                             .child(fmt.label())
@@ -621,16 +657,16 @@ impl Render for ExportDialog {
                             ),
                     )
                     // Integer / pixel-art upscale selector
-                    .child(
+                    .when(scalable,|el|el.child(
                         div()
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme::muted_fg())
-                                    .child("Pixel Scale / Upscaler"),
+                                    .child("Pixel scale"),
                             )
                             .child(
                                 div()
@@ -647,6 +683,7 @@ impl Render for ExportDialog {
                                             ExportScale::Scale3x,
                                         ]
                                         .into_iter()
+                                        .filter(|scale|!integer_only || !matches!(scale,ExportScale::Scale2x|ExportScale::Scale3x))
                                         .enumerate()
                                         .map(|(i, sc)| {
                                             let active = self.scale == sc;
@@ -654,7 +691,7 @@ impl Render for ExportDialog {
                                                 .id(SharedString::from(format!("escale-{i}")))
                                                 .flex_1()
                                                 .h(px(26.0))
-                                                .border_2()
+                                                .border_1()
                                                 .border_color(if active {
                                                     theme::primary()
                                                 } else {
@@ -668,7 +705,7 @@ impl Render for ExportDialog {
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
-                                                .text_size(px(10.0))
+                                                .text_size(px(13.0))
                                                 .text_color(if active {
                                                     theme::primary_fg()
                                                 } else {
@@ -683,7 +720,7 @@ impl Render for ExportDialog {
                                         }),
                                     ),
                             ),
-                    )
+                    ))
                     // Quality slider
                     .when(quality_applies, |el| {
                         el.child(
@@ -697,13 +734,13 @@ impl Render for ExportDialog {
                                         .justify_between()
                                         .child(
                                             div()
-                                                .text_size(px(12.0))
+                                                .text_size(px(14.0))
                                                 .text_color(theme::muted_fg())
                                                 .child("Quality"),
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(12.0))
+                                                .text_size(px(14.0))
                                                 .text_color(theme::fg())
                                                 .child(format!("{}%", self.quality)),
                                         ),
@@ -762,7 +799,7 @@ impl Render for ExportDialog {
                         )
                     })
                     // Keep EXIF
-                    .child(
+                    .when(exif,|el|el.child(
                         div()
                             .flex()
                             .items_center()
@@ -770,11 +807,11 @@ impl Render for ExportDialog {
                             .px(px(12.0))
                             .py(px(8.0))
                             .bg(theme::input_bg())
-                            .border_2()
+                            .border_1()
                             .border_color(theme::border())
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::fg())
                                     .child("Keep the EXIF metadata"),
                             )
@@ -791,7 +828,8 @@ impl Render for ExportDialog {
                                     }
                                 },
                             )),
-                    )
+                    ))
+                    .when_some(self.message.clone(),|el,msg|el.child(div().text_color(theme::secondary()).child(msg)))
                     // Target file
                     .child(
                         div()
@@ -800,7 +838,7 @@ impl Render for ExportDialog {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::muted_fg())
                                     .child("Target file"),
                             )
@@ -811,12 +849,12 @@ impl Render for ExportDialog {
                                     .h(px(32.0))
                                     .px(px(10.0))
                                     .bg(theme::input_bg())
-                                    .border_2()
+                                    .border_1()
                                     .border_color(theme::border())
                                     .overflow_hidden()
                                     .flex()
                                     .items_center()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(if self.target.is_some() {
                                         theme::fg()
                                     } else {
@@ -842,18 +880,17 @@ impl Render for ExportDialog {
                             div()
                                 .p(px(10.0))
                                 .bg(theme::card_muted())
-                                .border_2()
+                                .border_1()
                                 .border_color(theme::destructive())
                                 .flex()
                                 .flex_col()
                                 .gap(px(8.0))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(px(14.0))
                                         .text_color(theme::fg())
                                         .child(format!(
-                                            "{} already exists. Replace it?",
-                                            path.display()
+                                            "Replace existing {}?", if self.format==ExportFormatKind::SpriteSheet {"PNG and JSON files".into()} else { path.file_name().unwrap_or_default().to_string_lossy() }
                                         )),
                                 )
                                 .child(
@@ -868,7 +905,7 @@ impl Render for ExportDialog {
                                                 .py(px(4.0))
                                                 .border_1()
                                                 .border_color(theme::border())
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .text_color(theme::muted_fg())
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -883,9 +920,9 @@ impl Render for ExportDialog {
                                                 .px(px(10.0))
                                                 .py(px(4.0))
                                                 .bg(theme::destructive())
-                                                .border_2()
+                                                .border_1()
                                                 .border_color(theme::destructive())
-                                                .text_size(px(11.0))
+                                                .text_size(px(13.0))
                                                 .font_weight(gpui::FontWeight::BOLD)
                                                 .text_color(theme::primary_fg())
                                                 .cursor_pointer()
@@ -916,12 +953,12 @@ impl Render for ExportDialog {
                                     .h(px(30.0))
                                     .px(px(12.0))
                                     .bg(theme::bg())
-                                    .border_2()
+                                    .border_1()
                                     .border_color(theme::border())
                                     .shadow(theme::pixel_shadow_sm())
                                     .flex()
                                     .items_center()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme::muted_fg())
                                     .cursor_pointer()
                                     .hover(|s| {
@@ -939,7 +976,7 @@ impl Render for ExportDialog {
                                     .id("export-go")
                                     .h(px(30.0))
                                     .px(px(14.0))
-                                    .border_2()
+                                    .border_1()
                                     .border_color(if !self.busy && has_image {
                                         theme::primary()
                                     } else {
@@ -947,7 +984,7 @@ impl Render for ExportDialog {
                                     })
                                     .flex()
                                     .items_center()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .bg(if !self.busy && has_image {
                                         theme::primary()
@@ -970,159 +1007,110 @@ impl Render for ExportDialog {
                                                 this.start_export(window, cx);
                                             }))
                                     })
-                                    .child(if self.busy { "Exporting..." } else { "Export" }),
+                                    .child(if self.busy { "Saving..." } else if self.target.is_none() { "Choose file" } else if self.format==ExportFormatKind::Aseprite {"Save"} else { "Export" }),
                             ),
                     ),
             )
     }
 }
 
-/// Dialog for creating a new blank pixel-art sprite document.
+/// Sprite dimensions remain editable even after choosing a preset.
 pub struct NewSpriteDialog {
     model: Entity<StudioModel>,
-    width: u32,
-    height: u32,
-    on_close: Box<dyn Fn(&mut Window, &mut gpui::App)>,
+    width: Entity<TextInput>,
+    height: Entity<TextInput>,
+    _subs: Vec<Subscription>,
+    on_close: Box<dyn Fn(&mut Window,&mut gpui::App)>,
 }
 
 impl NewSpriteDialog {
-    pub fn new(
-        model: Entity<StudioModel>,
-        on_close: impl Fn(&mut Window, &mut gpui::App) + 'static,
-        _cx: &mut Context<Self>,
-    ) -> Self {
-        Self {
-            model,
-            width: 32,
-            height: 32,
-            on_close: Box::new(on_close),
-        }
+    pub fn new(model:Entity<StudioModel>,on_close:impl Fn(&mut Window,&mut gpui::App)+'static,cx:&mut Context<Self>)->Self {
+        let mut field=||cx.new(|cx|{
+            let mut input=TextInput::new("Pixels",cx).with_max_len(4);
+            input.set_text("32",cx);
+            input
+        });
+        let width=field();
+        let height=field();
+        let subs=[&width,&height].into_iter().map(|input|cx.subscribe(input,|_,_,_,cx|cx.notify())).collect();
+        Self {model,width,height,_subs:subs,on_close:Box::new(on_close)}
     }
 
-    fn create(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (w, h) = (self.width.clamp(1, 1024), self.height.clamp(1, 1024));
-        self.model.update(cx, |m, cx| m.new_blank_sprite(w, h, cx));
-        (self.on_close)(window, cx);
+    fn dimensions(&self,cx:&gpui::App)->Option<(u32,u32)>{
+        let value=|input:&Entity<TextInput>|input.read(cx).text().parse::<u32>().ok().filter(|v|(1..=2048).contains(v));
+        Some((value(&self.width)?,value(&self.height)?))
+    }
+
+    fn create(&mut self,window:&mut Window,cx:&mut Context<Self>){
+        if let Some((w,h))=self.dimensions(cx){
+            self.model.update(cx,|m,cx|m.new_blank_sprite(w,h,cx));
+            (self.on_close)(window,cx);
+        }
     }
 }
 
 impl Render for NewSpriteDialog {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let presets = [(16u32, 16u32), (32, 32), (64, 64), (128, 128), (256, 256), (32, 48)];
-        div()
-            .id("new-sprite-backdrop")
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(theme::overlay_scrim())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(
-                div()
-                    .w(px(380.0))
-                    .p(px(20.0))
-                    .bg(theme::surface())
-                    .border_2()
-                    .border_color(theme::border())
-                    .shadow(theme::pixel_shadow())
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.0))
-                    .child(
-                        div()
-                            .text_size(px(14.0))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(theme::fg())
-                            .child("NEW PIXEL SPRITE"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(11.0))
-                            .text_color(theme::muted_fg())
-                            .child("Choose a canvas size (transparent RGBA background)."),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(6.0))
-                            .children(presets.into_iter().map(|(pw, ph)| {
-                                let active = self.width == pw && self.height == ph;
-                                div()
-                                    .id(SharedString::from(format!("ns-{pw}x{ph}")))
-                                    .px(px(10.0))
-                                    .py(px(6.0))
-                                    .border_2()
-                                    .border_color(if active {
-                                        theme::primary()
-                                    } else {
-                                        theme::border()
-                                    })
-                                    .bg(if active {
-                                        theme::primary()
-                                    } else {
-                                        theme::input_bg()
-                                    })
-                                    .text_size(px(11.0))
-                                    .text_color(if active {
-                                        theme::primary_fg()
-                                    } else {
-                                        theme::fg()
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.width = pw;
-                                        this.height = ph;
-                                        cx.notify();
-                                    }))
-                                    .child(format!("{pw}x{ph}"))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .id("ns-cancel")
-                                    .h(px(30.0))
-                                    .px(px(12.0))
-                                    .border_2()
-                                    .border_color(theme::border())
-                                    .bg(theme::card_muted())
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(11.0))
-                                    .text_color(theme::fg())
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        (this.on_close)(w, cx);
-                                    }))
-                                    .child("Cancel"),
-                            )
-                            .child(
-                                div()
-                                    .id("ns-create")
-                                    .h(px(30.0))
-                                    .px(px(14.0))
-                                    .border_2()
-                                    .border_color(theme::primary())
-                                    .bg(theme::primary())
-                                    .flex()
-                                    .items_center()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::primary_fg())
-                                    .shadow(theme::pixel_shadow_sm())
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(|this, _, w, cx| {
-                                        this.create(w, cx);
-                                    }))
-                                    .child(format!("Create {}x{}", self.width, self.height)),
-                            ),
-                    ),
-            )
+    fn render(&mut self,_:&mut Window,cx:&mut Context<Self>)->impl IntoElement {
+        use super::controls::{button,primary,section,Icon};
+        let size=self.dimensions(cx);
+        div().id("new-sprite-backdrop").absolute().inset_0().occlude().flex().items_center().justify_center().bg(theme::overlay_scrim())
+            .on_key_down(cx.listener(|this,ev:&gpui::KeyDownEvent,w,cx|{if ev.keystroke.key=="enter"{this.create(w,cx);}}))
+            .child(div().w(px(425.)).p(px(22.)).bg(theme::surface()).border_1().border_color(theme::border()).shadow(theme::pixel_shadow()).flex().flex_col().gap(px(16.))
+                .child(section(Icon::New,"New sprite"))
+                .child(div().text_color(theme::muted_fg()).child("Start with a transparent canvas."))
+                .child(div().flex().flex_wrap().gap(px(6.)).children([(16,16),(32,32),(64,64),(128,128),(256,256),(32,48),(64,32),(160,144)].into_iter().map(|(w,h)|{
+                    let label=format!("{w} × {h}");
+                    button(label.clone(),size==Some((w,h))).w(px(90.)).child(label).on_click(cx.listener(move|this,_,_,cx|{
+                        this.width.update(cx,|i,cx|i.set_text(w.to_string(),cx));
+                        this.height.update(cx,|i,cx|i.set_text(h.to_string(),cx));
+                        cx.notify();
+                    }))
+                })))
+                .child(div().flex().gap(px(12.)).children([("Width (px)",self.width.clone()),("Height (px)",self.height.clone())].into_iter().map(|(label,field)|
+                    div().flex().flex_col().flex_1().gap(px(5.)).child(label).child(field))))
+                .when(size.is_none(),|el|el.child(div().text_color(theme::destructive()).child("Use whole numbers from 1 to 2048.")))
+                .child(div().flex().justify_end().gap(px(10.))
+                    .child(button("cancel",false).h(px(34.)).child("Cancel").on_click(cx.listener(|this,_,w,cx|(this.on_close)(w,cx))))
+                    .child(primary("create").px(px(16.)).h(px(34.)).child("Create sprite").when(size.is_none(),|el|el.opacity(0.4))
+                        .on_click(cx.listener(|this,_,w,cx|this.create(w,cx))))))
     }
+}
+
+pub fn discard(model:&Entity<StudioModel>,closing:bool)->impl IntoElement {
+    use super::controls::button;
+    let model=model.clone();
+    div().absolute().inset_0().occlude().flex().items_center().justify_center().bg(theme::overlay_scrim())
+        .child(div().w(px(410.)).p(px(22.)).bg(theme::surface()).border_1().border_color(theme::border()).shadow(theme::pixel_shadow()).flex().flex_col().gap(px(16.))
+            .child(div().text_size(px(18.)).child("Discard sprite changes?"))
+            .child(div().text_color(theme::muted_fg()).child("Save an Aseprite file first to keep your layers and animation frames."))
+            .child(div().flex().justify_end().gap(px(10.))
+                .child(button("keep",false).child("Keep editing").on_click(|_,w,cx|w.dispatch_action(Box::new(crate::actions::CloseDialog),cx)))
+                .child(button("discard",false).text_color(theme::destructive()).child(if closing {"Discard and quit"}else{"Discard and replace"})
+                    .on_click(move|_,w,cx|model.update(cx,|m,cx|match m.pending.take() {
+                        Some(crate::state::Pending::Replace(doc))=>m.install_sprite(*doc,cx),
+                        Some(crate::state::Pending::Close)=>w.remove_window(),
+                        None=>{}
+                    })))))
+}
+
+pub fn help() -> impl IntoElement {
+    let bindings = [
+        ("Tab","Switch workspace"), ("Ctrl+N / O","New sprite / open file"),
+        ("Ctrl+S / E","Save preset or sprite / export"), ("Ctrl+Z / Shift+Z","Undo / redo (hold Ctrl)"),
+        ("Wheel / middle drag","Zoom / pan"), ("Ctrl+0 / 1","Fit / actual size"),
+        ("F11","Focus canvas"), ("B / E / G / I","Pencil / eraser / fill / pick"),
+        ("Alt+click / X","Sample / swap colors"), ("[ / ]","Change brush size"),
+        ("M / V / Delete","Select / move / clear selection"), ("Ctrl+D","Deselect"),
+        ("Ctrl+G / T","Cycle grid / tile preview (hold Ctrl)"),
+        ("Space / T","Play or pause / toggle timeline"), ("Left / Right","Previous / next frame"),
+        ("O / W / S / P","Original / wipe / split / processed"),
+        ("R / H","Mutate / histogram"), ("Esc","Cancel stroke or close dialog"),
+    ];
+    div().absolute().inset_0().occlude().bg(theme::overlay_scrim()).flex().items_center().justify_center()
+        .child(div().w(px(510.)).max_h(gpui::relative(0.92)).bg(theme::surface()).shadow(theme::pixel_shadow()).border_1().border_color(theme::border())
+            .p(px(20.)).flex().flex_col().gap(px(12.))
+            .child(super::controls::section(super::controls::Icon::Keys,"Keyboard shortcuts"))
+            .child(div().id("keys-list").overflow_y_scroll().min_h_0().children(bindings.into_iter().map(|(keys,label)|div().flex().items_center().h(px(26.))
+                .child(div().w(px(192.)).text_color(theme::secondary()).child(keys)).child(label))))
+            .child(super::controls::button("close-help",false).child("Close").on_click(|_,w,cx|w.dispatch_action(Box::new(crate::actions::CloseDialog),cx))))
 }

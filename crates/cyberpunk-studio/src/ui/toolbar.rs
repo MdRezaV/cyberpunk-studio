@@ -1,471 +1,127 @@
-//! The top toolbar: file actions, undo/redo, comparison mode, zoom, quality, focus.
+//! File commands and a second row scoped to the current workspace.
+use super::controls::{button, glyph, hint, icon, primary, rule, Icon};
+use crate::{actions::*, state::StudioModel, theme};
+use cyberpunk_engine::Tool;
+use gpui::{div, img, prelude::*, px, App, Div, Entity, Stateful};
 
-use crate::actions::{
-    ExportImage, NewSprite, OpenImage, RandomizeEffects, Redo, SavePreset, ToggleEyedropper,
-    ToggleFocus, ToggleGrid, ToggleHistogram, ToggleSpriteMode, ToggleTiled, Undo, ViewOriginal,
-    ViewProcessed, ViewSplit, ViewWipe, ZoomActual, ZoomFit, ZoomIn, ZoomOut,
-};
-use crate::state::StudioModel;
-use crate::theme;
-use gpui::{div, prelude::*, px, App, Entity, SharedString, Window};
-
-fn toolbar_btn(
-    id: &'static str,
-    label: &'static str,
-    disabled: bool,
-    active: bool,
-    primary_style: bool,
-    on_click: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement {
-    let bg = if disabled {
-        theme::card_muted()
-    } else if active || primary_style {
-        theme::primary()
-    } else {
-        theme::bg()
-    };
-
-    let text_color = if disabled {
-        theme::muted_fg_dim()
-    } else if active || primary_style {
-        theme::primary_fg()
-    } else {
-        theme::fg()
-    };
-
-    let border_color = if disabled {
-        theme::border_subtle()
-    } else if active || primary_style {
-        theme::primary()
-    } else {
-        theme::border()
-    };
-
-    div()
-        .id(SharedString::from(id))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .h(px(28.0))
-        .px(px(8.0))
-        .border_2()
-        .border_color(border_color)
-        .bg(bg)
-        .text_size(px(11.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(text_color)
-        .whitespace_nowrap()
-        .when(!disabled, |el| el.shadow(theme::pixel_shadow_sm()))
-        .when(!disabled, |el| {
-            el.cursor_pointer()
-                .hover(|s| {
-                    if active || primary_style {
-                        s.bg(theme::primary_hover()).border_color(theme::primary_hover())
-                    } else {
-                        s.bg(theme::accent()).border_color(theme::primary())
-                    }
-                })
-                .on_click(move |_ev, window, cx| on_click(window, cx))
-        })
-        .child(label)
+fn command<A: gpui::Action + Clone>(control: Stateful<Div>, action: A) -> Stateful<Div> {
+    control.on_click(move |_,window,cx| window.dispatch_action(Box::new(action.clone()),cx))
 }
 
-fn separator() -> impl IntoElement {
-    div().w(px(2.0)).h(px(22.0)).bg(theme::border())
-}
-
-pub fn render_toolbar(model: &Entity<StudioModel>, cx: &App) -> impl IntoElement {
+pub fn render_toolbar(model:&Entity<StudioModel>,width:f32,cx:&App) -> impl IntoElement {
     let m = model.read(cx);
-    let has_image = m.image.is_some();
-    let can_undo = !m.past.is_empty();
-    let can_redo = !m.future.is_empty();
-    let mode = m.view.mode.clone();
-    let focus = m.view.focus;
-    let eyedropper = m.eyedropper;
-    let show_histogram = m.show_histogram;
-    let has_a = m.snapshot_a.is_some();
-    let has_b = m.snapshot_b.is_some();
-    let zoom_pct = ((if m.view.fit { 1.0 } else { m.view.zoom }) * 100.0).round() as i32;
-    let max_size = m.settings.preview_max_size;
-    let sprite_active = m.sprite.active;
-    let has_doc = has_image || m.sprite.doc.is_some();
-    let grid_on = m.sprite.grid_size > 0;
-    let tiled_on = m.sprite.tiled_preview;
-
-    let model_for_quality = model.clone();
-    let model_for_a = model.clone();
-    let model_for_b = model.clone();
-
-    div()
-        .flex()
-        .h(px(48.0))
-        .w_full()
-        .flex_shrink_0()
-        .items_center()
-        .gap(px(6.0))
-        .px(px(12.0))
-        .bg(theme::surface())
-        .border_b_2()
-        .border_color(theme::border())
-        // Brand
-        .child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap(px(8.0))
-                .pr(px(4.0))
-                .child(
-                    div()
-                        .w(px(10.0))
-                        .h(px(10.0))
-                        .flex_shrink_0()
-                        .bg(theme::primary())
-                        .border_1()
-                        .border_color(theme::shadow()),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(theme::fg())
-                        .whitespace_nowrap()
-                        .child("CYBERPUNK STUDIO"),
-                ),
-        )
-        .child(separator())
-        // File actions
-        .child(toolbar_btn("tb-new", "New", false, false, false, |window, cx| {
-            window.dispatch_action(Box::new(NewSprite), cx);
-        }))
-        .child(toolbar_btn("tb-open", "Open", false, false, true, |window, cx| {
-            window.dispatch_action(Box::new(OpenImage), cx);
-        }))
-        .child(toolbar_btn(
-            "tb-export",
-            "Export",
-            !has_doc,
-            false,
-            true,
-            |window, cx| {
-                window.dispatch_action(Box::new(ExportImage), cx);
-            },
-        ))
-        .child(toolbar_btn(
-            "tb-save-preset",
-            "Save",
-            !has_image,
-            false,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(SavePreset), cx);
-            },
-        ))
-        .child(toolbar_btn(
-            "tb-mode",
-            if sprite_active { "FX Mode" } else { "Pixel" },
-            false,
-            sprite_active,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(ToggleSpriteMode), cx);
-            },
-        ))
-        .child(toolbar_btn(
-            "tb-grid",
-            "Grid",
-            false,
-            grid_on,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(ToggleGrid), cx);
-            },
-        ))
-        .child(toolbar_btn(
-            "tb-tile",
-            "3x3",
-            false,
-            tiled_on,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(ToggleTiled), cx);
-            },
-        ))
-        .child(separator())
-        // Undo / Redo
-        .child(toolbar_btn(
-            "tb-undo",
-            "Undo",
-            !can_undo,
-            false,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(Undo), cx);
-            },
-        ))
-        .child(toolbar_btn(
-            "tb-redo",
-            "Redo",
-            !can_redo,
-            false,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(Redo), cx);
-            },
-        ))
-        .child(separator())
-        // View modes
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(toolbar_btn(
-                    "mode-wipe",
-                    "Wipe",
-                    false,
-                    mode == "wipe",
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ViewWipe), cx);
-                    },
-                ))
-                .child(toolbar_btn(
-                    "mode-split",
-                    "Split",
-                    false,
-                    mode == "side_by_side",
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ViewSplit), cx);
-                    },
-                ))
-                .child(toolbar_btn(
-                    "mode-processed",
-                    "Processed",
-                    false,
-                    mode == "processed",
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ViewProcessed), cx);
-                    },
-                ))
-                .child(toolbar_btn(
-                    "mode-original",
-                    "Original",
-                    false,
-                    mode == "original",
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ViewOriginal), cx);
-                    },
-                )),
-        )
-        .child(separator())
-        // Zoom controls
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(toolbar_btn(
-                    "zoom-out",
-                    "-",
-                    false,
-                    false,
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ZoomOut), cx);
-                    },
-                ))
-                .child(
-                    div()
-                        .id("zoom-fit")
-                        .flex()
-                        .flex_shrink_0()
-                        .items_center()
-                        .justify_center()
-                        .w(px(48.0))
-                        .h(px(28.0))
-                        .bg(theme::bg())
-                        .border_2()
-                        .border_color(theme::border())
-                        .text_size(px(11.0))
-                        .text_color(theme::secondary())
-                        .whitespace_nowrap()
-                        .cursor_pointer()
-                        .hover(|s| s.bg(theme::accent()).border_color(theme::primary()))
-                        .on_click(|_ev, window, cx| {
-                            window.dispatch_action(Box::new(ZoomFit), cx);
-                        })
-                        .child(format!("{zoom_pct}%")),
-                )
-                .child(toolbar_btn(
-                    "zoom-in",
-                    "+",
-                    false,
-                    false,
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ZoomIn), cx);
-                    },
-                ))
-                .child(toolbar_btn(
-                    "zoom-100",
-                    "1:1",
-                    false,
-                    false,
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ZoomActual), cx);
-                    },
-                )),
-        )
-        .child(div().flex_1())
-        // Creative tools: A/B snapshots, Mutate, Eyedropper, Histogram
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(toolbar_btn(
-                    "tb-snap-a",
-                    if has_a { "A*" } else { "A" },
-                    !has_image,
-                    has_a,
-                    false,
-                    move |_window, cx| {
-                        model_for_a.update(cx, |m, cx| m.load_snapshot_a(cx));
-                    },
-                ))
-                .child(toolbar_btn(
-                    "tb-snap-b",
-                    if has_b { "B*" } else { "B" },
-                    !has_image,
-                    has_b,
-                    false,
-                    move |_window, cx| {
-                        model_for_b.update(cx, |m, cx| m.load_snapshot_b(cx));
-                    },
-                ))
-                .child(toolbar_btn(
-                    "tb-mutate",
-                    "Mutate",
-                    !has_image,
-                    false,
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(RandomizeEffects), cx);
-                    },
-                ))
-                .child(toolbar_btn(
-                    "tb-dropper",
-                    "Pick",
-                    !has_image,
-                    eyedropper,
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ToggleEyedropper), cx);
-                    },
-                ))
-                .child(toolbar_btn(
-                    "tb-hist",
-                    "Hist",
-                    !has_image,
-                    show_histogram,
-                    false,
-                    |window, cx| {
-                        window.dispatch_action(Box::new(ToggleHistogram), cx);
-                    },
-                )),
-        )
-        .child(separator())
-        // Preview quality
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(4.0))
-                .child(quality_btn(
-                    "q-fast",
-                    "Fast",
-                    max_size <= 768,
-                    768,
-                    model_for_quality.clone(),
-                ))
-                .child(quality_btn(
-                    "q-bal",
-                    "Balanced",
-                    max_size > 768 && max_size <= 1152,
-                    1024,
-                    model_for_quality.clone(),
-                ))
-                .child(quality_btn(
-                    "q-acc",
-                    "Accurate",
-                    max_size > 1152,
-                    2048,
-                    model_for_quality,
-                )),
-        )
-        .child(separator())
-        // Focus mode
-        .child(toolbar_btn(
-            "tb-focus",
-            "Focus",
-            false,
-            focus,
-            false,
-            |window, cx| {
-                window.dispatch_action(Box::new(ToggleFocus), cx);
-            },
-        ))
+    let pixel = m.sprite.active;
+    let compact = width < 1100.;
+    let has_doc = if pixel {m.sprite.doc.is_some()} else {m.image.is_some()};
+    let (undo,redo) = if pixel {(!m.sprite.past.is_empty(),!m.sprite.future.is_empty())}
+        else {(!m.past.is_empty(),!m.future.is_empty())};
+    let file_btn = |id,kind,label: &'static str,key| {
+        button(id,false).bg(theme::surface()).tooltip(hint(key))
+            .child(icon(kind,theme::muted_fg())).when(!compact, |el|el.child(label))
+    };
+    div().flex().flex_col().w_full().flex_shrink_0()
+        .child(div().flex().items_center().h(px(58.)).px(px(16.)).gap(px(6.)).bg(theme::surface())
+            .border_b_1().border_color(theme::border_subtle())
+            .child(div().flex().items_center().gap(px(10.)).flex_1().min_w_0()
+                .child(img(theme::mark()).w(px(34.)).h(px(32.)).flex_shrink_0())
+                .when(width >= 900.,|el|el.child(div().text_size(px(18.)).whitespace_nowrap().mr(px(6.)).child("Cyberpunk Studio")).child(rule()))
+                .child(command(file_btn("tb-new",Icon::New,"New","New sprite  Ctrl+N"),NewSprite))
+                .child(command(file_btn("tb-open",Icon::Open,"Open","Open file  Ctrl+O"),OpenImage)))
+            .child(div().flex().p(px(3.)).gap(px(2.)).bg(theme::bg())
+                .children([(false,"FX Studio",Icon::Fx),(true,"Pixel editor",Icon::Pencil)].into_iter().map(|(is_pixel,label,kind)| {
+                    let active = pixel == is_pixel;
+                    let tab = button(label,active).px(px(if compact {10.} else {16.})).h(px(32.)).tooltip(hint("Switch workspace  Tab"))
+                        .child(icon(kind,if active {theme::primary_fg()} else {theme::muted_fg()})).child(label);
+                    if active { tab.bg(theme::primary()).text_color(theme::primary_fg()) }
+                    else { command(tab.bg(theme::bg()).text_color(theme::muted_fg()),ToggleSpriteMode) }
+                })))
+            .child(div().flex().flex_1().min_w_0().justify_end().items_center().gap(px(6.))
+                .when(width >= 890.,|el|el.child(command(glyph("tb-help",Icon::Keys,"Keyboard shortcuts  F1",false),ShowHelp)))
+                .child(command(glyph("tb-undo",Icon::Undo,"Undo  Ctrl+Z",false).when(!undo,|el|el.opacity(0.34).cursor_default()),Undo))
+                .child(command(glyph("tb-redo",Icon::Redo,"Redo  Ctrl+Shift+Z",false).when(!redo,|el|el.opacity(0.34).cursor_default()),Redo))
+                .child(rule())
+                .child(command(file_btn("tb-save",Icon::Save,if pixel {"Save as"} else {"Save preset"},if pixel {"Save as Aseprite  Ctrl+S"} else {"Save preset  Ctrl+S"}),SavePreset))
+                .child(command(primary("tb-export").h(px(34.)).px(px(14.)).tooltip(hint("Export  Ctrl+E"))
+                    .when(!has_doc, |el|el.opacity(0.4).cursor_default())
+                    .child(icon(Icon::Export,theme::primary_fg())).child("Export"),ExportImage))))
+        .child(div().id("context-bar").flex().flex_shrink_0().items_center().h(px(46.)).gap(px(6.))
+            .px(px(14.)).bg(theme::card_muted()).border_b_1().border_color(theme::border()).overflow_x_scroll()
+            .child(if pixel { pixel_options(model,cx).into_any_element() } else { fx_options(model,width,cx).into_any_element() })
+            .child(div().flex_1())
+            .child(rule())
+            .child(command(button("grid",m.sprite.grid_size>0).tooltip(hint("Cycle pixel and tile grids  Ctrl+G"))
+                .child(icon(Icon::Grid,theme::muted_fg())).child(if m.sprite.grid_size==0 {"Grid".to_string()} else {format!("Grid {}",m.sprite.grid_size)}),ToggleGrid))
+            .child(command(glyph("tile",Icon::Tile,"Seamless tile preview  Ctrl+T",m.sprite.tiled_preview),ToggleTiled))
+            .child(command(glyph("focus",Icon::Focus,"Focus canvas  F11",m.view.focus),ToggleFocus)))
 }
 
-fn quality_btn(
-    id: &'static str,
-    label: &'static str,
-    active: bool,
-    size: u32,
-    model: Entity<StudioModel>,
-) -> impl IntoElement {
-    div()
-        .id(SharedString::from(id))
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .h(px(28.0))
-        .px(px(7.0))
-        .border_2()
-        .border_color(if active {
-            theme::primary()
-        } else {
-            theme::border()
-        })
-        .bg(if active {
-            theme::primary()
-        } else {
-            theme::bg()
-        })
-        .text_size(px(10.0))
-        .text_color(if active {
-            theme::primary_fg()
-        } else {
-            theme::muted_fg()
-        })
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .hover(|s| {
-            if active {
-                s.bg(theme::primary_hover())
-            } else {
-                s.bg(theme::accent()).text_color(theme::fg())
-            }
-        })
-        .on_click(move |_ev, _window, cx| {
-            model.update(cx, |m, cx| m.set_preview_max_size(size, cx));
-        })
-        .child(label)
+fn fx_options(model:&Entity<StudioModel>,width:f32,cx:&App)->impl IntoElement {
+    let m = model.read(cx);
+    let q = m.settings.preview_max_size;
+    let quality = model.clone();
+    let a = model.clone();
+    let b = model.clone();
+    div().flex().items_center().gap(px(5.)).flex_shrink_0()
+        .children([("original","Original"),("wipe","Wipe"),("side_by_side","Split"),("processed","Processed")].into_iter().map(|(mode,name)|{
+            let model = model.clone();
+            button(mode,!m.sprite.tiled_preview && m.view.mode==mode).child(name).on_click(move |_,_,cx|model.update(cx,|m,cx|{
+                m.sprite.tiled_preview=false;
+                m.set_view_mode(mode,cx);
+                cx.notify();
+            }))
+        }))
+        .child(rule())
+        .child(button("snap-a",m.snapshot_a.is_some()).tooltip(hint("Store or recall A. Shift-click to replace")).child("A")
+            .on_click(move |ev,_,cx|a.update(cx,|m,cx|if ev.modifiers().shift {m.save_snapshot_a(cx)}else{m.load_snapshot_a(cx)})))
+        .child(button("snap-b",m.snapshot_b.is_some()).tooltip(hint("Store or recall B. Shift-click to replace")).child("B")
+            .on_click(move |ev,_,cx|b.update(cx,|m,cx|if ev.modifiers().shift {m.save_snapshot_b(cx)}else{m.load_snapshot_b(cx)})))
+        .child(rule())
+        .child(command(button("mutate",false).tooltip(hint("Randomize effects  R")).child(icon(Icon::Fx,theme::primary())).child("Mutate"),RandomizeEffects))
+        .child(command(glyph("pick",Icon::Pick,"Pick color  I",m.eyedropper),ToggleEyedropper))
+        .child(command(glyph("histogram",Icon::Histogram,"Histogram  H",m.show_histogram),ToggleHistogram))
+        .child(rule())
+        .when(width>=1100.,|el|el.child(div().text_size(px(13.)).text_color(theme::muted_fg()).mx(px(6.)).child("Preview")))
+        .child(button("quality",false).tooltip(hint("Cycle preview resolution")).child(if q<=768 {"Fast"}else if q<=1152 {"Balanced"}else{"Accurate"})
+            .child(icon(Icon::Down,theme::muted_fg())).on_click(move |_,_,cx|quality.update(cx,|m,cx|m.set_preview_max_size(if q<=768 {1024}else if q<=1152 {2048}else{768},cx))))
+}
+
+fn pixel_options(model:&Entity<StudioModel>,cx:&App)->impl IntoElement {
+    let s = &model.read(cx).sprite;
+    let size = s.brush_size;
+    let tool = s.tool;
+    let uses_size = matches!(tool,Tool::Pencil|Tool::Eraser|Tool::ShadeBrush|Tool::DitherBrush|Tool::Line|Tool::Rect);
+    let option = match tool {
+        Tool::Pencil if size==1 => Some(("Pixel perfect",s.pixel_perfect)),
+        Tool::Fill => Some(("Contiguous",s.contiguous)),
+        Tool::ShadeBrush => Some(("Darken",s.shade_darken)),
+        _=>None,
+    };
+    let settings = model.clone();
+    let live = model.clone();
+    let checks = model.clone();
+    div().flex().items_center().flex_shrink_0().gap(px(6.))
+        .when(uses_size,|el|el
+            .child(div().text_size(px(14.)).text_color(theme::muted_fg()).child("Size"))
+            .child(command(glyph("thinner",Icon::Minus,"Smaller brush  [",false),BrushDown))
+            .child(div().text_size(px(14.)).text_color(theme::fg()).child(format!("{size} px")))
+            .child(command(glyph("thicker",Icon::Plus,"Larger brush  ]",false),BrushUp))
+            .child(rule()))
+        .when_some(option,|el,(label,on)|el.child(button("option",on).when(on,|el|el.child(icon(Icon::Check,theme::primary()))).child(label)
+            .on_click(move |_,_,cx|settings.update(cx,|m,cx|{
+                match tool {
+                    Tool::Pencil=>m.sprite.pixel_perfect=!on,
+                    Tool::ShadeBrush=>m.sprite.shade_darken=!on,
+                    Tool::Fill=>m.sprite.contiguous=!on,
+                    _=>{}
+                }
+                cx.notify();
+            }))))
+        .when(s.doc.as_ref().is_some_and(|d|d.selection.is_some()),|el|el.child(command(button("deselect",false).child("Deselect"),Deselect)))
+        .child(button("checks",s.checkerboard).child("Checkerboard").on_click(move |_,_,cx|checks.update(cx,|m,cx|{m.sprite.checkerboard=!m.sprite.checkerboard;cx.notify();})))
+        .child(button("live",s.apply_fx_to_sprite).child(icon(Icon::Fx,theme::primary())).child("Live FX").tooltip(hint("Preview FX after each stroke"))
+            .on_click(move |_,_,cx|live.update(cx,|m,cx|{
+                m.sprite.apply_fx_to_sprite=!m.sprite.apply_fx_to_sprite;
+                m.refresh_sprite_render(cx);
+            })))
+        .child(command(glyph("timeline-toggle",Icon::Timeline,"Show or hide timeline",s.show_timeline),ToggleTimeline))
 }

@@ -3,6 +3,7 @@
 use crate::actions::SavePreset;
 use crate::state::StudioModel;
 use crate::theme;
+use super::controls::{section,Icon};
 use crate::ui::text_input::{TextInput, TextInputEvent};
 use gpui::{
     div, img, prelude::*, px, Context, Entity, Render, RenderImage, SharedString, Subscription,
@@ -25,7 +26,7 @@ impl LibraryPanel {
         on_rename: impl Fn(String, &mut Window, &mut gpui::App) + 'static,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search_input = cx.new(|cx| TextInput::new("Search presets...", cx));
+        let search_input = cx.new(|cx| TextInput::new("Search presets", cx));
         let sub = cx.subscribe(&search_input, |this, _input, event, cx| {
             if let TextInputEvent::Changed(text) = event {
                 this.filter = text.clone();
@@ -71,20 +72,11 @@ impl Render for LibraryPanel {
             .flex()
             .flex_col()
             .size_full()
-            .bg(theme::bg())
-            // Search header (48px to match effect panel header)
-            .child(
-                div()
-                    .h(px(48.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .px(px(10.0))
-                    .bg(theme::surface())
-                    .border_b_2()
-                    .border_color(theme::border())
-                    .child(self.search_input.clone()),
-            )
+            .bg(theme::surface())
+            .child(div().flex().flex_col().flex_shrink_0().gap(px(8.)).p(px(12.))
+                .child(div().flex().items_center().h(px(30.)).justify_between()
+                    .child(section(Icon::Fx,"Presets")).child(div().text_size(px(12.)).text_color(theme::muted_fg()).child(format!("{} built in",builtins.len()))))
+                .child(self.search_input.clone()))
             // Scrollable content
             .child(
                 div()
@@ -92,27 +84,12 @@ impl Render for LibraryPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p(px(12.0))
-                    .pr(px(14.0))
+                    .px(px(12.0)).pb(px(12.))
                     .flex()
                     .flex_col()
                     .gap(px(18.0))
-                    // Built-in looks
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .flex_shrink_0()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme::secondary())
-                                    .child("BUILT-IN LOOKS"),
-                            )
-                            .child(render_builtin_grid(&builtins, &thumbnails, &self.model)),
-                    )
+                    .when(!builtins.is_empty(),|el|el.child(render_builtin_grid(&builtins,&thumbnails,&self.model)))
+                    .when(!needle.is_empty() && builtins.is_empty() && custom.is_empty(), |el|el.child(div().text_color(theme::muted_fg()).child("No matching presets")))
                     // Custom presets
                     .child(
                         div()
@@ -127,10 +104,10 @@ impl Render for LibraryPanel {
                                     .justify_between()
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(13.0))
                                             .font_weight(gpui::FontWeight::BOLD)
                                             .text_color(theme::secondary())
-                                            .child("CUSTOM PRESETS"),
+                                            .child("Saved"),
                                     )
                                     .child(
                                         div()
@@ -144,9 +121,9 @@ impl Render for LibraryPanel {
                                                     .px(px(6.0))
                                                     .py(px(3.0))
                                                     .bg(theme::bg())
-                                                    .border_2()
+                                                    .border_1()
                                                     .border_color(theme::border())
-                                                    .text_size(px(10.0))
+                                                    .text_size(px(12.0))
                                                     .text_color(theme::muted_fg())
                                                     .cursor_pointer()
                                                     .hover(|s| {
@@ -169,7 +146,7 @@ impl Render for LibraryPanel {
                                                         })
                                                         .detach();
                                                     })
-                                                    .child("IMP")
+                                                    .child("Import")
                                             })
                                             .child({
                                                 let model_exp = self.model.clone();
@@ -178,9 +155,9 @@ impl Render for LibraryPanel {
                                                     .px(px(6.0))
                                                     .py(px(3.0))
                                                     .bg(theme::bg())
-                                                    .border_2()
+                                                    .border_1()
                                                     .border_color(theme::border())
-                                                    .text_size(px(10.0))
+                                                    .text_size(px(12.0))
                                                     .text_color(theme::muted_fg())
                                                     .cursor_pointer()
                                                     .hover(|s| {
@@ -211,7 +188,7 @@ impl Render for LibraryPanel {
                                                         })
                                                         .detach();
                                                     })
-                                                    .child("EXP")
+                                                    .child("Export")
                                             })
                                             .child(
                                                 div()
@@ -219,10 +196,10 @@ impl Render for LibraryPanel {
                                                     .px(px(8.0))
                                                     .py(px(3.0))
                                                     .bg(theme::primary())
-                                                    .border_2()
+                                                    .border_1()
                                                     .border_color(theme::primary())
-                                                    .shadow(theme::pixel_shadow_sm())
-                                                    .text_size(px(10.0))
+
+                                                    .text_size(px(12.0))
                                                     .font_weight(gpui::FontWeight::BOLD)
                                                     .text_color(theme::primary_fg())
                                                     .cursor_pointer()
@@ -236,7 +213,7 @@ impl Render for LibraryPanel {
                                                             cx,
                                                         );
                                                     })
-                                                    .child("+ NEW"),
+                                                    .child("Save"),
                                             ),
                                     ),
                             )
@@ -244,12 +221,12 @@ impl Render for LibraryPanel {
                                 div()
                                     .p(px(12.0))
                                     .bg(theme::surface())
-                                    .border_2()
+                                    .border_1()
                                     .border_color(theme::border())
-                                    .shadow(theme::pixel_shadow())
-                                    .text_size(px(11.0))
+
+                                    .text_size(px(13.0))
                                     .text_color(theme::muted_fg())
-                                    .child("No custom presets yet. Adjust effects and save.")
+                                    .child("Save an effect stack to reuse it here.")
                                     .into_any_element()
                             } else {
                                 self.render_custom_list(&custom, cx).into_any_element()
@@ -265,14 +242,14 @@ impl Render for LibraryPanel {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .font_weight(gpui::FontWeight::BOLD)
                                     .text_color(theme::secondary())
-                                    .child("RECENT"),
+                                    .child("Recent files"),
                             )
                             .child(if recent_files.is_empty() {
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme::muted_fg_dim())
                                     .child("Nothing opened yet")
                                     .into_any_element()
@@ -305,9 +282,9 @@ impl LibraryPanel {
                     .gap(px(4.0))
                     .p(px(2.0))
                     .bg(theme::surface())
-                    .border_2()
+                    .border_1()
                     .border_color(theme::border())
-                    .shadow(theme::pixel_shadow_sm())
+
                     .child(
                         div()
                             .id(SharedString::from(format!("custom-preset-{idx}")))
@@ -317,7 +294,7 @@ impl LibraryPanel {
                             .px(px(6.0))
                             .flex()
                             .items_center()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(theme::fg())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::accent()))
@@ -331,36 +308,36 @@ impl LibraryPanel {
                             .id(SharedString::from(format!("rename-preset-{idx}")))
                             .px(px(6.0))
                             .h(px(24.0))
-                            .border_2()
+                            .border_1()
                             .border_color(theme::border())
                             .flex()
                             .items_center()
-                            .text_size(px(10.0))
+                            .text_size(px(12.0))
                             .text_color(theme::secondary())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::accent()).border_color(theme::primary()))
                             .on_click(cx.listener(move |this, _ev, window, cx| {
                                 (this.on_rename)(name_rename.clone(), window, cx);
                             }))
-                            .child("REN"),
+                            .child("Edit"),
                     )
                     .child(
                         div()
                             .id(SharedString::from(format!("delete-preset-{idx}")))
                             .px(px(6.0))
                             .h(px(24.0))
-                            .border_2()
+                            .border_1()
                             .border_color(theme::border())
                             .flex()
                             .items_center()
-                            .text_size(px(10.0))
+                            .text_size(px(12.0))
                             .text_color(theme::destructive())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::accent()).border_color(theme::destructive()))
                             .on_click(move |_ev, _window, cx| {
                                 model_delete.update(cx, |m, cx| m.delete_preset(&name_delete, cx));
                             })
-                            .child("DEL"),
+                            .child("Del"),
                     ),
             );
         }
@@ -373,9 +350,9 @@ fn render_builtin_grid(
     thumbnails: &std::collections::HashMap<String, Arc<RenderImage>>,
     model: &Entity<StudioModel>,
 ) -> impl IntoElement {
-    let mut grid = div().flex().flex_col().gap(px(10.0));
+    let mut grid = div().flex().flex_shrink_0().flex_col().gap(px(8.0));
     for chunk in builtins.chunks(2) {
-        let mut row = div().flex().gap(px(10.0));
+        let mut row = div().flex().flex_shrink_0().gap(px(8.0));
         for preset in chunk {
             let name = preset.name.clone();
             let thumb = thumbnails.get(&name).cloned();
@@ -390,10 +367,10 @@ fn render_builtin_grid(
                     .flex()
                     .flex_col()
                     .overflow_hidden()
-                    .border_2()
-                    .border_color(theme::border())
-                    .bg(theme::surface())
-                    .shadow(theme::pixel_shadow())
+                    .border_1()
+                    .border_color(theme::border_subtle())
+                    .bg(theme::card())
+
                     .cursor_pointer()
                     .hover(|s| s.border_color(theme::primary()))
                     .on_click(move |_ev, _window, cx| {
@@ -402,9 +379,9 @@ fn render_builtin_grid(
                     .child(
                         div()
                             .w_full()
-                            .h(px(86.0))
+                            .h(px(68.0)).overflow_hidden().flex_shrink_0()
                             .bg(theme::card_muted())
-                            .border_b_2()
+                            .border_b_1()
                             .border_color(theme::border())
                             .when_some(thumb, |el, im| {
                                 el.child(img(im).size_full().object_fit(gpui::ObjectFit::Cover))
@@ -412,9 +389,9 @@ fn render_builtin_grid(
                     )
                     .child(
                         div()
-                            .px(px(8.0))
-                            .py(px(6.0))
-                            .text_size(px(11.0))
+                            .px(px(6.0))
+                            .py(px(5.0))
+                            .text_size(px(13.0))
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(theme::fg())
                             .truncate()
@@ -450,7 +427,7 @@ fn render_recent_list(recent_files: &[String], model: &Entity<StudioModel>) -> i
                 .border_color(theme::border())
                 .flex()
                 .items_center()
-                .text_size(px(11.0))
+                .text_size(px(13.0))
                 .text_color(theme::muted_fg())
                 .cursor_pointer()
                 .hover(|s| {

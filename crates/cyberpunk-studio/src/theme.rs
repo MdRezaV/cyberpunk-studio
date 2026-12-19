@@ -1,8 +1,4 @@
-//! Dark Mocha retro-pixelated theme and embedded Geist Pixel font.
-//!
-//! 60% Background (#20191B), 30% Surface (#35292C), 10% Warm Peach accents (#E5A580).
-//! Sharp corners and hard 4px Deep Espresso (#100C0D) pixel shadows.
-
+//! Night-shift palette. Lavender marks selections, mint marks actions and guides.
 use gpui::{hsla, point, px, rgb, App, BoxShadow, Hsla, Rgba};
 use std::borrow::Cow;
 
@@ -16,21 +12,21 @@ pub fn register_fonts(cx: &App) {
         .add_fonts(vec![Cow::Borrowed(GEIST_PIXEL_TTF)]);
 }
 
-// Core Dark Mocha palette
+// Surfaces and controls
 pub fn bg() -> Rgba {
-    rgb(0x20191B)
+    rgb(0x10121E)
 }
 
 pub fn surface() -> Rgba {
-    rgb(0x35292C)
+    rgb(0x1B1E30)
 }
 
 pub fn card() -> Rgba {
-    surface()
+    rgb(0x25293F)
 }
 
 pub fn card_muted() -> Rgba {
-    rgb(0x292023)
+    rgb(0x171A2B)
 }
 
 pub fn popover() -> Rgba {
@@ -38,75 +34,75 @@ pub fn popover() -> Rgba {
 }
 
 pub fn primary() -> Rgba {
-    rgb(0xE5A580)
+    rgb(0xB6A0FF)
 }
 
 pub fn primary_hover() -> Rgba {
-    rgb(0xF0BA99)
+    rgb(0xCDBDFF)
 }
 
 pub fn primary_fg() -> Rgba {
-    rgb(0x20191B)
+    rgb(0x10121E)
 }
 
 pub fn secondary() -> Rgba {
-    rgb(0xD9C18F)
+    rgb(0x63E7C2)
 }
 
 pub fn fg() -> Rgba {
-    rgb(0xF5E6D8)
+    rgb(0xEEEEFF)
 }
 
 pub fn shadow() -> Rgba {
-    rgb(0x100C0D)
+    rgb(0x0B0C17)
 }
 
 // Supporting colors
 pub fn border() -> Rgba {
-    rgb(0x594448)
+    rgb(0x414560)
 }
 
 pub fn border_subtle() -> Rgba {
-    rgb(0x453538)
+    rgb(0x30344E)
 }
 
 pub fn muted_fg() -> Rgba {
-    rgb(0xAD9590)
+    rgb(0xAEB3CF)
 }
 
 pub fn muted_fg_dim() -> Rgba {
-    rgb(0x7D6965)
+    rgb(0x858BAA)
 }
 
 pub fn accent() -> Rgba {
-    rgb(0x46363A)
+    rgb(0x343750)
 }
 
 pub fn input_bg() -> Rgba {
-    rgb(0x2A2023)
+    rgb(0x131524)
 }
 
 pub fn success() -> Rgba {
-    rgb(0xA8BF8A)
+    rgb(0x63E7C2)
 }
 
 pub fn warning() -> Rgba {
-    rgb(0xE5BD75)
+    rgb(0xFFCC80)
 }
 
 pub fn destructive() -> Rgba {
-    rgb(0xD98080)
+    rgb(0xFF819A)
 }
 
 pub fn info() -> Rgba {
-    rgb(0x91B4C7)
+    rgb(0x83CFFF)
 }
 
 pub fn overlay_scrim() -> Hsla {
-    hsla(345.0 / 360.0, 0.14, 0.06, 0.78)
+    hsla(234.0 / 360.0, 0.48, 0.04, 0.76)
 }
 
-/// Hard 4px offset pixel shadow in Deep Espresso (#100C0D).
+/// Hard 4px offset pixel shadow.
 pub fn pixel_shadow() -> Vec<BoxShadow> {
     vec![BoxShadow {
         color: shadow().into(),
@@ -126,4 +122,29 @@ pub fn pixel_shadow_sm() -> Vec<BoxShadow> {
         spread_radius: px(0.0),
         inset: false,
     }]
+}
+
+pub fn selected() -> Rgba {rgb(0x3b345d)}
+pub fn positive() -> Rgba {rgb(0x203e40)}
+
+use std::sync::{Arc, LazyLock};
+use gpui::RenderImage;
+
+pub fn mascot() -> image::RgbaImage {
+    image::load_from_memory(include_bytes!("../assets/byte.png")).expect("embedded mascot").into_rgba8()
+}
+
+fn scaled(img: image::RgbaImage, scale:u32) -> Arc<RenderImage> {
+    let (w,h) = img.dimensions();
+    crate::backend::rgba_to_render_image(&image::imageops::resize(&img,w*scale,h*scale,image::imageops::FilterType::Nearest))
+}
+
+pub fn mark() -> Arc<RenderImage> {
+    static MARK: LazyLock<Arc<RenderImage>> = LazyLock::new(|| scaled(image::load_from_memory(include_bytes!("../assets/mark.png")).expect("embedded logo").into_rgba8(),2));
+    MARK.clone()
+}
+
+pub fn welcome_art() -> Arc<RenderImage> {
+    static ART: LazyLock<Arc<RenderImage>> = LazyLock::new(|| scaled(mascot(),3));
+    ART.clone()
 }

@@ -103,35 +103,51 @@ const BAYER_4X4: [[u8; 4]; 4] = [
 
 /// Return all symmetry-mirrored coordinates for `(x, y)` inside `(w, h)`.
 pub fn symmetry_points(x: i32, y: i32, w: u32, h: u32, sym: Symmetry) -> Vec<(i32, i32)> {
-    let mut pts = vec![(x, y)];
+    mirrored(x, y, w, h, sym).collect()
+}
+
+// A point can have at most 4 reflections × 4 rotations. Avoid allocating
+// for every individual pixel of every stamp and filled shape.
+fn mirrored(x: i32, y: i32, w: u32, h: u32, sym: Symmetry) -> impl Iterator<Item = (i32, i32)> {
+    let mut pts = [(x, y); 16];
+    let mut count = 1;
     let wi = w as i32;
     let hi = h as i32;
     if sym.horizontal {
-        let len = pts.len();
+        let len = count;
         for i in 0..len {
             let (px, py) = pts[i];
-            pts.push((wi - 1 - px, py));
+            pts[count] = (wi - 1 - px, py); count += 1;
         }
     }
     if sym.vertical {
-        let len = pts.len();
+        let len = count;
         for i in 0..len {
             let (px, py) = pts[i];
-            pts.push((px, hi - 1 - py));
+            pts[count] = (px, hi - 1 - py); count += 1;
         }
     }
     if sym.radial_4 && w == h {
-        let len = pts.len();
+        let len = count;
         for i in 0..len {
             let (px, py) = pts[i];
-            pts.push((wi - 1 - py, px));
-            pts.push((wi - 1 - px, hi - 1 - py));
-            pts.push((py, hi - 1 - px));
+            pts[count] = (wi - 1 - py, px); count += 1;
+            pts[count] = (wi - 1 - px, hi - 1 - py); count += 1;
+            pts[count] = (py, hi - 1 - px); count += 1;
         }
     }
-    pts.sort_unstable();
-    pts.dedup();
-    pts
+    if count > 1 {
+        pts[..count].sort_unstable();
+        let mut unique = 1;
+        for i in 1..count {
+            if pts[i] != pts[unique - 1] {
+                pts[unique] = pts[i];
+                unique += 1;
+            }
+        }
+        count = unique;
+    }
+    pts.into_iter().take(count)
 }
 
 fn put_if_allowed(img: &mut RgbaImage, x: i32, y: i32, color: [u8; 4], sel: Option<&Selection>) {
@@ -165,7 +181,7 @@ pub fn draw_brush(
         for dx in 0..s {
             let px = cx + dx - half;
             let py = cy + dy - half;
-            for (sx, sy) in symmetry_points(px, py, w, h, sym) {
+            for (sx, sy) in mirrored(px, py, w, h, sym) {
                 put_if_allowed(img, sx, sy, color, sel);
             }
         }
@@ -190,7 +206,7 @@ pub fn draw_dither_brush(
         for dx in 0..s {
             let px = cx + dx - half;
             let py = cy + dy - half;
-            for (sx, sy) in symmetry_points(px, py, w, h, sym) {
+            for (sx, sy) in mirrored(px, py, w, h, sym) {
                 if sx >= 0 && sy >= 0 {
                     let threshold = BAYER_4X4[(sy as usize) % 4][(sx as usize) % 4];
                     let c = if threshold < 8 { fg } else { bg };
@@ -219,7 +235,7 @@ pub fn draw_shade_brush(
         for dx in 0..s {
             let px = cx + dx - half;
             let py = cy + dy - half;
-            for (sx, sy) in symmetry_points(px, py, w, h, sym) {
+            for (sx, sy) in mirrored(px, py, w, h, sym) {
                 if sx < 0 || sy < 0 || sx >= w as i32 || sy >= h as i32 {
                     continue;
                 }
@@ -339,7 +355,7 @@ pub fn draw_rect(
     if filled {
         for y in min_y..=max_y {
             for x in min_x..=max_x {
-                for (sx, sy) in symmetry_points(x, y, w, h, sym) {
+                for (sx, sy) in mirrored(x, y, w, h, sym) {
                     put_if_allowed(img, sx, sy, color, sel);
                 }
             }
@@ -398,7 +414,7 @@ pub fn draw_ellipse(
                 !n(-1, 0) || !n(1, 0) || !n(0, -1) || !n(0, 1)
             };
             if draw {
-                for (sx, sy) in symmetry_points(x, y, w, h, sym) {
+                for (sx, sy) in mirrored(x, y, w, h, sym) {
                     put_if_allowed(img, sx, sy, color, sel);
                 }
             }

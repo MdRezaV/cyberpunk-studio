@@ -13,19 +13,19 @@ pub struct LoadedImage {
     pub image: RgbImage,
     /// Full RGBA image preserving transparency.
     pub rgba: RgbaImage,
+    pub has_alpha: bool,
     /// The raw EXIF (TIFF) payload of the source, if it had one.
     pub exif: Option<Vec<u8>>,
 }
 
 impl LoadedImage {
     pub fn from_rgba(path: PathBuf, rgba: RgbaImage, exif: Option<Vec<u8>>) -> Self {
-        let image = RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-            let p = rgba.get_pixel(x, y).0;
-            image::Rgb([p[0], p[1], p[2]])
-        });
+        let image = image::buffer::ConvertBuffer::convert(&rgba);
+        let has_alpha = rgba.as_raw().chunks_exact(4).any(|p|p[3]!=255);
         Self {
             path,
             image,
+            has_alpha,
             rgba,
             exif,
         }

@@ -255,7 +255,7 @@ impl ParamRow {
                                 .h(px(28.0))
                                 .flex_shrink_0()
                                 .bg(hex_color)
-                                .border_2()
+                                .border_1()
                                 .border_color(theme::border()),
                         )
                         .child(div().flex_1().min_w_0().child(input.clone()))
@@ -278,7 +278,7 @@ impl ParamRow {
                                         .w(px(14.0))
                                         .h(px(14.0))
                                         .bg(rgb(((r as u32) << 16) | ((g as u32) << 8) | (b as u32)))
-                                        .border_2()
+                                        .border_1()
                                         .border_color(theme::border())
                                 }),
                             ))
@@ -307,7 +307,7 @@ impl ParamRow {
                             .min_w_0()
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(14.0))
                                     .text_color(theme::muted_fg())
                                     .truncate()
                                     .child(self.spec.label.clone()),
@@ -315,7 +315,7 @@ impl ParamRow {
                             .when(!self.spec.unit.is_empty(), |el| {
                                 el.child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(13.0))
                                         .text_color(theme::muted_fg_dim())
                                         .child(self.spec.unit.clone()),
                                 )
@@ -329,7 +329,7 @@ impl ParamRow {
                                 .py(px(1.0))
                                 .border_1()
                                 .border_color(theme::border())
-                                .text_size(px(10.0))
+                                .text_size(px(12.0))
                                 .text_color(theme::muted_fg())
                                 .cursor_pointer()
                                 .hover(|s| s.bg(theme::accent()).border_color(theme::primary()).text_color(theme::fg()))
@@ -338,7 +338,7 @@ impl ParamRow {
                                         m.set_value(&key_reset, default_reset.clone(), cx);
                                     });
                                 })
-                                .child("RST"),
+                                .child("Reset"),
                         )
                     }),
             )
@@ -365,7 +365,7 @@ pub fn render_switch(
         } else {
             theme::bg()
         })
-        .border_2()
+        .border_1()
         .border_color(if checked {
             theme::primary()
         } else {
@@ -377,7 +377,7 @@ pub fn render_switch(
             div()
                 .w(px(10.0))
                 .h(px(10.0))
-                .ml(if checked { px(16.0) } else { px(0.0) })
+                .ml(if checked { px(17.0) } else { px(0.0) })
                 .bg(if checked {
                     theme::primary_fg()
                 } else {
@@ -551,13 +551,13 @@ impl Render for SliderControl {
                             .child(
                                 div()
                                     .absolute()
-                                    .top(px(-4.0))
+                                    .top(px(-5.0))
                                     .left(gpui::relative(ratio))
                                     .ml(px(-4.0))
-                                    .w(px(8.0))
-                                    .h(px(14.0))
-                                    .bg(theme::primary())
-                                    .border_2()
+                                    .w(px(9.0))
+                                    .h(px(16.0))
+                                    .bg(theme::fg())
+                                    .border_1()
                                     .border_color(theme::shadow()),
                             ),
                     ),
@@ -572,15 +572,15 @@ impl Render for SliderControl {
                     .child(
                         div()
                             .id(SharedString::from(format!("dec-{}", self.spec.key)))
-                            .w(px(20.0))
-                            .h(px(24.0))
+                            .w(px(24.0))
+                            .h(px(26.0))
                             .bg(theme::bg())
                             .border_1()
                             .border_color(theme::border())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(theme::muted_fg())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::accent()).border_color(theme::primary()).text_color(theme::fg()))
@@ -592,14 +592,14 @@ impl Render for SliderControl {
                     .child(
                         div()
                             .w(px(52.0))
-                            .h(px(24.0))
+                            .h(px(26.0))
                             .bg(theme::input_bg())
-                            .border_2()
+                            .border_1()
                             .border_color(theme::border())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(theme::secondary())
                             .whitespace_nowrap()
                             .child(formatted),
@@ -607,15 +607,15 @@ impl Render for SliderControl {
                     .child(
                         div()
                             .id(SharedString::from(format!("inc-{}", self.spec.key)))
-                            .w(px(20.0))
-                            .h(px(24.0))
+                            .w(px(24.0))
+                            .h(px(26.0))
                             .bg(theme::bg())
                             .border_1()
                             .border_color(theme::border())
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_size(px(11.0))
+                            .text_size(px(13.0))
                             .text_color(theme::muted_fg())
                             .cursor_pointer()
                             .hover(|s| s.bg(theme::accent()).border_color(theme::primary()).text_color(theme::fg()))
@@ -666,7 +666,7 @@ impl Render for EnumControl {
                     .h(px(28.0))
                     .px(px(8.0))
                     .bg(theme::input_bg())
-                    .border_2()
+                    .border_1()
                     .border_color(if self.open {
                         theme::primary()
                     } else {
@@ -675,7 +675,7 @@ impl Render for EnumControl {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .text_size(px(11.0))
+                    .text_size(px(13.0))
                     .text_color(theme::fg())
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _ev, _window, cx| {
@@ -685,9 +685,9 @@ impl Render for EnumControl {
                     .child(choice_label(&current).to_string())
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(12.0))
                             .text_color(theme::secondary())
-                            .child(if self.open { "^" } else { "v" }),
+                            .child(super::controls::icon(if self.open {super::controls::Icon::Up} else {super::controls::Icon::Down},theme::muted_fg())),
                     ),
             )
             .when(self.open, |el| {
@@ -697,7 +697,7 @@ impl Render for EnumControl {
                         .flex_col()
                         .p(px(3.0))
                         .bg(theme::popover())
-                        .border_2()
+                        .border_1()
                         .border_color(theme::border())
                         .shadow(theme::pixel_shadow())
                         .children(self.spec.choices.iter().enumerate().map(|(i, choice)| {
@@ -711,7 +711,7 @@ impl Render for EnumControl {
                                 )))
                                 .px(px(8.0))
                                 .py(px(5.0))
-                                .text_size(px(11.0))
+                                .text_size(px(13.0))
                                 .bg(if active {
                                     theme::primary()
                                 } else {

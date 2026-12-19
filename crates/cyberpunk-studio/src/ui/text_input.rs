@@ -19,6 +19,7 @@ pub struct TextInput {
     placeholder: String,
     max_len: Option<usize>,
     monospace: bool,
+    select_all: bool,
 }
 
 impl EventEmitter<TextInputEvent> for TextInput {}
@@ -38,6 +39,7 @@ impl TextInput {
             placeholder: placeholder.into(),
             max_len: None,
             monospace: false,
+            select_all: false,
         }
     }
 
@@ -60,6 +62,7 @@ impl TextInput {
         if self.value == next {
             return;
         }
+        self.select_all=false;
         self.value = next;
         self.cursor = self.value.len();
         cx.notify();
@@ -80,6 +83,7 @@ impl TextInput {
         if s.is_empty() {
             return;
         }
+        if self.select_all {self.value.clear();self.cursor=0;self.select_all=false;}
         if let Some(max) = self.max_len {
             let current_chars = self.value.chars().count();
             if current_chars >= max {
@@ -111,7 +115,10 @@ impl TextInput {
                     }
                     return;
                 }
-                "u" | "a" if ks.key == "u" => {
+                "a"=>{self.select_all=true;cx.notify();return;}
+                "c" if self.select_all=>{cx.write_to_clipboard(gpui::ClipboardItem::new_string(self.value.clone()));return;}
+                "u" => {
+                    self.select_all=false;
                     self.value.clear();
                     self.cursor = 0;
                     cx.emit(TextInputEvent::Changed(self.value.clone()));
@@ -122,6 +129,11 @@ impl TextInput {
             }
         }
 
+        if self.select_all && matches!(ks.key.as_str(),"delete"|"backspace") {
+            self.value.clear();self.cursor=0;self.select_all=false;
+            cx.emit(TextInputEvent::Changed(String::new()));cx.notify();return;
+        }
+        if matches!(ks.key.as_str(),"left"|"right"|"home"|"end"|"enter"){self.select_all=false;}
         match ks.key.as_str() {
             "backspace" => {
                 if self.cursor > 0 {
@@ -199,18 +211,22 @@ impl TextInput {
 impl Render for TextInput {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus_handle.is_focused(window);
+        if !focused {self.select_all=false;}
         let is_empty = self.value.is_empty();
         let before = self.value[..self.cursor].to_string();
         let after = self.value[self.cursor..].to_string();
 
         let container = div()
-            .id("text-input")
+            .id("text-input").key_context("TextInput")
             .track_focus(&self.focus_handle)
             .font_family(theme::FONT_FAMILY)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, _event, window, cx| {
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    this.select_all=event.click_count>1;
                     this.focus_handle.focus(window, cx);
+                    cx.notify();
+                    cx.stop_propagation();
                 }),
             )
             .on_key_down(cx.listener(Self::on_key_down))
@@ -220,18 +236,20 @@ impl Render for TextInput {
             .h(px(30.0))
             .px(px(8.0))
             .bg(theme::input_bg())
-            .border_2()
+            .border_1()
             .border_color(if focused {
                 theme::primary()
             } else {
                 theme::border()
             })
-            .text_size(px(12.0))
+            .text_size(px(14.0))
             .whitespace_nowrap()
             .overflow_hidden()
             .cursor_text();
 
-        if is_empty && !focused {
+        if focused && self.select_all && !is_empty {
+            container.child(div().bg(theme::selected()).text_color(theme::fg()).child(self.value.clone()))
+        } else if is_empty && !focused {
             container.text_color(theme::muted_fg_dim()).child(self.placeholder.clone())
         } else if is_empty && focused {
             container
