@@ -156,6 +156,8 @@ impl TypewriterColorMode {
 /// Full printable typewriter character set (space, symbols, digits, A-Z, a-z).
 pub const DEFAULT_TYPEWRITER_CHARS: &str =
     " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
+const SMART_TYPEWRITER_CHARS: &str =
+    " .,:;!|/\\-_=+*#%@&$()[]{}<>oOxXvV";
 pub const DEFAULT_INK_COLOR: Rgb = [30, 26, 24];
 pub const DEFAULT_PAPER_COLOR: Rgb = [242, 236, 225];
 pub const DEFAULT_DARK_PAPER_COLOR: Rgb = [18, 16, 20];
@@ -213,6 +215,7 @@ struct CachedGlyph {
 /// 2D spatial + directional stroke signature for a single character.
 #[derive(Clone)]
 struct GlyphSignature {
+    character: char,
     /// Normalized 4x4 spatial ink footprint within the character cell.
     spatial: [f32; 16],
     /// Normalized directional stroke distribution `[vert, horiz, slash, bslash]`.
@@ -340,6 +343,7 @@ impl GlyphBank {
 
             let sig = compute_glyph_signature(
                 &glyphs[upright_idx],
+                ch,
                 advance,
                 ascent,
                 cell_height,
@@ -347,6 +351,18 @@ impl GlyphBank {
                 unique_lookup[ui].clone(),
             );
             signatures.push(sig);
+        }
+
+        // Raw glyph coverage is usually a narrow font-dependent range. Normalize
+        // it against the heaviest selected glyph so the matcher can compare it to
+        // the image tone range of 0..1 instead of settling on medium-weight glyphs.
+        let max_coverage = signatures
+            .iter()
+            .map(|signature| signature.coverage)
+            .fold(0.0f32, f32::max)
+            .max(1e-5);
+        for signature in &mut signatures {
+            signature.coverage = (signature.coverage / max_coverage).clamp(0.0, 1.0);
         }
 
         let mut density_order: Vec<usize> = (0..signatures.len()).collect();
@@ -383,18 +399,21 @@ impl GlyphBank {
         anisotropy: f32,
         jitter: f32,
         allow_empty: bool,
+        prefer_canonical: bool,
         rng: &mut ChaCha8Rng,
     ) -> (usize, [f32; 16]) {
         let orient_weight = 0.35 + anisotropy * 1.15;
+        let target_coverage = (rem.iter().sum::<f32>() / rem.len() as f32).clamp(0.0, 1.0);
         // On smooth isotropic patches, widen tie jitter so visually similar characters
         // mix organically instead of repeating a single letter (like 'O'); on crisp
         // edges keep jitter tiny so directional strokes lock onto contours.
-        let flat_mix = (1.0 - (anisotropy * 3.0).clamp(0.0, 1.0)).powf(1.5) * 0.045 + 0.003;
+        let flat_mix = (1.0 - (anisotropy * 3.0).clamp(0.0, 1.0)).powf(1.5) * 0.012 + 0.001;
         let noise_span = flat_mix * jitter;
         let has_non_empty = self.signatures.iter().any(|s| s.coverage >= 0.005);
 
         let mut best_idx = 0usize;
         let mut best_score = f32::INFINITY;
+        let target_energy = rem.iter().map(|value| value * value).sum::<f32>();
 
         for (si, sig) in self.signatures.iter().enumerate() {
             if !allow_empty && has_non_empty && sig.coverage < 0.005 {
@@ -409,13 +428,39 @@ impl GlyphBank {
             }
             spatial_err /= 16.0;
 
+            let dot = rem
+                .iter()
+                .zip(sig.spatial.iter())
+                .map(|(target, glyph)| target * glyph)
+                .sum::<f32>();
+            let glyph_energy = sig
+                .spatial
+                .iter()
+                .map(|value| value * value)
+                .sum::<f32>();
+            let shape_similarity = if target_energy > 1e-5 && glyph_energy > 1e-5 {
+                (dot / (target_energy * glyph_energy).sqrt()).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let shape_err = (1.0 - shape_similarity) * 0.9;
+
+            // Keep the selected glyph's overall ink weight close to the target
+            // tone. Spatial matching alone tends to favor round, medium-weight
+            // letters because their 4x4 footprint is a safe average for many
+            // unrelated patches.
+            let coverage_err = (sig.coverage - target_coverage).powi(2) * 0.20;
+            let character_bias = prefer_canonical
+                .then(|| canonical_character_bias(sig.character, target_coverage, orient, anisotropy))
+                .unwrap_or(0.0);
+
             let dir_dot = orient[0] * sig.orient[0]
                 + orient[1] * sig.orient[1]
                 + orient[2] * sig.orient[2]
                 + orient[3] * sig.orient[3];
             let dir_err = if anisotropy > 0.12 {
                 if sig.coverage >= 0.005 {
-                    (1.0 - dir_dot).max(0.0) * orient_weight * 0.20
+                    (1.0 - dir_dot).max(0.0) * orient_weight * 0.45
                 } else {
                     orient_weight * 0.25
                 }
@@ -429,7 +474,12 @@ impl GlyphBank {
                 0.0
             };
 
-            let score = spatial_err + dir_err + tie_jitter;
+            let score = spatial_err * 0.65
+                + shape_err
+                + coverage_err
+                + dir_err
+                + character_bias
+                + tie_jitter;
             if score < best_score {
                 best_score = score;
                 best_idx = si;
@@ -443,6 +493,7 @@ impl GlyphBank {
 
 fn compute_glyph_signature(
     g: &CachedGlyph,
+    character: char,
     advance: f32,
     ascent: f32,
     cell_height: f32,
@@ -454,6 +505,7 @@ fn compute_glyph_signature(
 
     if g.width == 0 || g.height == 0 {
         return GlyphSignature {
+            character,
             spatial,
             orient,
             coverage: 0.0,
@@ -485,39 +537,10 @@ fn compute_glyph_signature(
         *slot = ((*slot / cell_area) * 1.45).clamp(0.0, 1.0);
     }
 
-    // Pad 1px border around glyph alpha to compute directional gradients cleanly.
-    let pw = gw + 2;
-    let ph = gh + 2;
-    let mut pad = vec![0.0f32; pw * ph];
-    for gy in 0..gh {
-        for gx in 0..gw {
-            pad[(gy + 1) * pw + (gx + 1)] = g.data[gy * gw + gx] as f32 / 255.0;
-        }
-    }
-
-    let mut sum_v = 0.0f32;
-    let mut sum_h = 0.0f32;
-    let mut sum_s = 0.0f32;
-    let mut sum_b = 0.0f32;
-    for y in 1..=gh {
-        for x in 1..=gw {
-            let gx_grad = (pad[y * pw + x + 1] - pad[y * pw + x - 1]).abs();
-            let gy_grad = (pad[(y + 1) * pw + x] - pad[(y - 1) * pw + x]).abs();
-            let d_slash = (pad[(y + 1) * pw + x + 1] - pad[(y - 1) * pw + x - 1]).abs();
-            let d_bslash = (pad[(y - 1) * pw + x + 1] - pad[(y + 1) * pw + x - 1]).abs();
-            sum_v += gx_grad;
-            sum_h += gy_grad;
-            sum_s += d_slash;
-            sum_b += d_bslash;
-        }
-    }
-
-    let norm = (sum_v * sum_v + sum_h * sum_h + sum_s * sum_s + sum_b * sum_b)
-        .sqrt()
-        .max(1e-5);
-    orient = [sum_v / norm, sum_h / norm, sum_s / norm, sum_b / norm];
+    (orient, _) = spatial_orientation(&spatial);
 
     GlyphSignature {
+        character,
         spatial,
         orient,
         coverage: (sum_alpha as f32) / norm_area,
@@ -525,16 +548,116 @@ fn compute_glyph_signature(
     }
 }
 
-/// Summed-area tables for O(1) 4x4 patch tone + directional energy queries.
+/// Estimate the dominant stroke orientation from a weighted 4x4 ink field.
+/// Using the ink distribution keeps a horizontal glyph horizontal even though
+/// its outline gradients are mostly vertical at the top and bottom edges.
+#[inline]
+fn spatial_orientation(spatial: &[f32; 16]) -> ([f32; 4], f32) {
+    let total = spatial.iter().sum::<f32>();
+    if total <= 1e-5 {
+        return ([0.0; 4], 0.0);
+    }
+
+    let mut mean_x = 0.0;
+    let mut mean_y = 0.0;
+    for y in 0..4 {
+        for x in 0..4 {
+            let weight = spatial[y * 4 + x];
+            mean_x += (x as f32 - 1.5) * weight;
+            mean_y += (y as f32 - 1.5) * weight;
+        }
+    }
+    mean_x /= total;
+    mean_y /= total;
+
+    let mut var_x = 0.0;
+    let mut var_y = 0.0;
+    let mut covariance = 0.0;
+    for y in 0..4 {
+        for x in 0..4 {
+            let weight = spatial[y * 4 + x] / total;
+            let dx = x as f32 - 1.5 - mean_x;
+            let dy = y as f32 - 1.5 - mean_y;
+            var_x += dx * dx * weight;
+            var_y += dy * dy * weight;
+            covariance += dx * dy * weight;
+        }
+    }
+
+    let horizontal = (var_x - var_y).max(0.0);
+    let vertical = (var_y - var_x).max(0.0);
+    let diagonal = (2.0 * covariance.abs()).min(var_x + var_y);
+    let orientation = if covariance < 0.0 {
+        [vertical, horizontal, diagonal, 0.0]
+    } else {
+        [vertical, horizontal, 0.0, diagonal]
+    };
+    let norm = orientation.iter().map(|value| value * value).sum::<f32>().sqrt();
+    if norm <= 1e-5 {
+        ([0.0; 4], 0.0)
+    } else {
+        let max_value = orientation.iter().copied().fold(0.0f32, f32::max);
+        let min_value = orientation.iter().copied().fold(f32::INFINITY, f32::min);
+        (
+            orientation.map(|value| value / norm),
+            ((max_value - min_value) / (max_value + 1e-5)).clamp(0.0, 1.0),
+        )
+    }
+}
+
+/// Prefer visually legible ASCII marks when the built-in full keyboard is active.
+/// The default Smart bank contains a curated subset, while custom character
+/// strings still use every character supplied by the user.
+fn canonical_character_bias(
+    character: char,
+    target_coverage: f32,
+    orient: [f32; 4],
+    anisotropy: f32,
+) -> f32 {
+    let mut bias = if character.is_ascii_alphanumeric() {
+        0.028
+    } else {
+        0.0
+    };
+    let vertical = orient[0];
+    let horizontal = orient[1];
+    let diagonal = orient[2] + orient[3];
+
+    if anisotropy > 0.35 {
+        let matches_vertical = matches!(character, '|' | 'I' | '!' | '1' | 'l' | 'T');
+        let matches_horizontal = matches!(character, '-' | '_' | '=' | '+' | 'T');
+        let matches_diagonal = matches!(character, '/' | '\\' | 'x' | 'X' | 'v' | 'V');
+        let expected = if vertical >= horizontal && vertical >= diagonal {
+            matches_vertical
+        } else if horizontal >= diagonal {
+            matches_horizontal
+        } else {
+            matches_diagonal
+        };
+        if !expected {
+            bias += 0.035;
+        }
+    }
+
+    if target_coverage < 0.24 {
+        if !matches!(character, ' ' | '.' | ',' | ':' | ';' | '`' | '\'' | '-' | '_') {
+            bias += 0.018;
+        }
+    } else if target_coverage > 0.72 {
+        if !matches!(character, '#' | '%' | '@' | 'M' | 'W' | '8' | '&') {
+            bias += 0.012;
+        }
+    }
+
+    bias
+}
+
+/// Summed-area tables for O(1) 4x4 patch tone queries.
 struct PatchTables {
     w: usize,
     h: usize,
     stride: usize,
     sum_tone: Vec<f32>,
-    sum_v: Vec<f32>,
-    sum_h: Vec<f32>,
-    sum_s: Vec<f32>,
-    sum_b: Vec<f32>,
 }
 
 impl PatchTables {
@@ -542,54 +665,25 @@ impl PatchTables {
         width: u32,
         height: u32,
         tone_map: &[f32],
-        luma_map: &[f32],
+        edge_map: &[f32],
     ) -> Self {
         let w = width as usize;
         let h = height as usize;
         let stride = w + 1;
         let len = stride * (h + 1);
         let mut sum_tone = vec![0.0f32; len];
-        let mut sum_v = vec![0.0f32; len];
-        let mut sum_h = vec![0.0f32; len];
-        let mut sum_s = vec![0.0f32; len];
-        let mut sum_b = vec![0.0f32; len];
 
         for y in 0..h {
-            let ym = y.saturating_sub(1);
-            let yp = (y + 1).min(h - 1);
             let mut rt = 0.0f32;
-            let mut rv = 0.0f32;
-            let mut rh = 0.0f32;
-            let mut rs = 0.0f32;
-            let mut rb = 0.0f32;
             let row_off = (y + 1) * stride;
             let prev_off = y * stride;
 
             for x in 0..w {
-                let xm = x.saturating_sub(1);
-                let xp = (x + 1).min(w - 1);
-
-                let gv = (luma_map[y * w + xp] - luma_map[y * w + xm]).abs();
-                let gh = (luma_map[yp * w + x] - luma_map[ym * w + x]).abs();
-                let gs = (luma_map[yp * w + xp] - luma_map[ym * w + xm]).abs();
-                let gb = (luma_map[ym * w + xp] - luma_map[yp * w + xm]).abs();
-
-                let edge = ((gv + gh) * 0.5).clamp(0.0, 1.0);
-                let t = (tone_map[y * w + x] + edge * 0.45).clamp(0.0, 1.0);
-
-                rt += t;
-                rv += gv;
-                rh += gh;
-                rs += gs;
-                rb += gb;
+                rt += (tone_map[y * w + x] + edge_map[y * w + x] * 0.45).clamp(0.0, 1.0);
 
                 let dst = row_off + x + 1;
                 let above = prev_off + x + 1;
                 sum_tone[dst] = sum_tone[above] + rt;
-                sum_v[dst] = sum_v[above] + rv;
-                sum_h[dst] = sum_h[above] + rh;
-                sum_s[dst] = sum_s[above] + rs;
-                sum_b[dst] = sum_b[above] + rb;
             }
         }
 
@@ -598,10 +692,6 @@ impl PatchTables {
             h,
             stride,
             sum_tone,
-            sum_v,
-            sum_h,
-            sum_s,
-            sum_b,
         }
     }
 
@@ -638,24 +728,7 @@ impl PatchTables {
             }
         }
 
-        let ix0 = x0.round() as i32;
-        let iy0 = y0.round() as i32;
-        let ix1 = (x0 + box_w).round().max(ix0 as f32 + 1.0) as i32;
-        let iy1 = (y0 + box_h).round().max(iy0 as f32 + 1.0) as i32;
-
-        let ev = self.rect_avg(&self.sum_v, ix0, iy0, ix1, iy1);
-        let eh = self.rect_avg(&self.sum_h, ix0, iy0, ix1, iy1);
-        let es = self.rect_avg(&self.sum_s, ix0, iy0, ix1, iy1);
-        let eb = self.rect_avg(&self.sum_b, ix0, iy0, ix1, iy1);
-
-        let norm = (ev * ev + eh * eh + es * es + eb * eb).sqrt();
-        if norm <= 1e-4 {
-            return (spatial, [0.0; 4], 0.0);
-        }
-        let dir = [ev / norm, eh / norm, es / norm, eb / norm];
-        let max_d = ev.max(eh).max(es).max(eb);
-        let min_d = ev.min(eh).min(es).min(eb);
-        let anisotropy = ((max_d - min_d) / (max_d + 1e-4)).clamp(0.0, 1.0) * (norm * 2.5).clamp(0.0, 1.0);
+        let (dir, anisotropy) = spatial_orientation(&spatial);
         (spatial, dir, anisotropy)
     }
 }
@@ -681,6 +754,14 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
     let whitespace = config.whitespace.clamp(0.0, 1.0);
     let overstrike = config.overstrike.clamp(0.0, 1.0);
     let jitter = config.jitter.clamp(0.0, 1.0);
+    // Smart mode is driven by the source shape. Keep its placement stable
+    // enough for the selected glyphs to describe that shape, while preserving
+    // the looser mechanical drift for Density and Phrase modes.
+    let placement_jitter = if config.text_mode == TypewriterTextMode::Smart {
+        jitter * 0.35
+    } else {
+        jitter
+    };
     let tilt = config.tilt.clamp(0.0, 45.0);
     let ink_wear = config.ink_wear.clamp(0.0, 1.0);
 
@@ -708,8 +789,15 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
     } else {
         config.chars.chars().collect()
     };
-
-    let bank = GlyphBank::build(config.font, &raw_chars, font_size, tilt);
+    let prefer_canonical = config.chars.is_empty() || config.chars == DEFAULT_TYPEWRITER_CHARS;
+    let selection_chars: Vec<char> = if config.text_mode == TypewriterTextMode::Smart
+        && prefer_canonical
+    {
+        SMART_TYPEWRITER_CHARS.chars().collect()
+    } else {
+        raw_chars.clone()
+    };
+    let bank = GlyphBank::build(config.font, &selection_chars, font_size, tilt);
 
     let w = width as usize;
     let h = height as usize;
@@ -739,7 +827,6 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
         };
     }
 
-    let tables = PatchTables::build(width, height, &tone_map, &luma_map);
     let mut edge_map = vec![0.0f32; w * h];
     for y in 0..h {
         let ym = y.saturating_sub(1);
@@ -752,6 +839,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
             edge_map[y * w + x] = (gx + gy).min(1.0);
         }
     }
+    let tables = PatchTables::build(width, height, &tone_map, &edge_map);
 
     let paper_rgb = if dark_canvas && config.paper_color == DEFAULT_PAPER_COLOR {
         DEFAULT_DARK_PAPER_COLOR
@@ -813,8 +901,12 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
         }
         let (draw_x, draw_y) = if center_align {
             (
-                (px - g.width as f32 * 0.5).round() as i32,
-                (py - g.height as f32 * 0.5).round() as i32,
+                // Center the complete monospace cell, then place the glyph
+                // using the same bearings used by its signature. Centering the
+                // bitmap bounds independently makes `M`, `-`, and `|` occupy
+                // different coordinate systems and defeats shape matching.
+                (px - bank.advance * 0.5 + g.left as f32).round() as i32,
+                (py - bank.cell_height * 0.5 + bank.ascent - g.top as f32).round() as i32,
             )
         } else {
             (
@@ -860,7 +952,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
             let (hx, hy) = if hit == 0 {
                 (px, py)
             } else {
-                let micro = font_size * (0.14 + 0.24 * jitter);
+                let micro = font_size * (0.14 + 0.24 * placement_jitter);
                 (
                     px + rng.gen_range(-micro..=micro),
                     py + rng.gen_range(-micro..=micro),
@@ -868,8 +960,10 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
             };
             let bin = if bank.angle_bins <= 1 {
                 0
-            } else if anisotropy > 0.4 && config.text_mode == TypewriterTextMode::Smart {
-                // Keep strong edge-aligned characters upright so `|`/`-`/`/`/`\` keep their angle.
+            } else if config.text_mode == TypewriterTextMode::Smart {
+                // Small random rotations are useful for free text, but they
+                // undermine Smart mode by rotating a glyph away from the
+                // signature that was just matched.
                 bank.angle_bins / 2
             } else {
                 rng.gen_range(0..bank.angle_bins)
@@ -884,6 +978,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                         anisotropy,
                         jitter,
                         allow_empty,
+                        prefer_canonical,
                         rng,
                     );
                     if bank.signatures[sig_idx].coverage < 0.005 {
@@ -936,7 +1031,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
             let step = (font_size * 0.62 / density.sqrt()).max(2.5);
             let cols = (width as f32 / step).ceil() as usize + 1;
             let rows = (height as f32 / step).ceil() as usize + 1;
-            let spread = step * (0.35 + 0.75 * jitter);
+            let spread = step * (0.35 + 0.75 * placement_jitter);
 
             for r in 0..rows {
                 for c in 0..cols {
@@ -956,7 +1051,13 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                         continue;
                     }
                     let max_hits = if overstrike > 0.01 {
-                        1 + ((need * (1.0 + edge) * overstrike * 2.4).round() as usize).min(4)
+                        let multiplier = if config.text_mode == TypewriterTextMode::Smart {
+                            2.0
+                        } else {
+                            2.4
+                        };
+                        1 + ((need * (1.0 + edge) * overstrike * multiplier).floor() as usize)
+                            .min(if config.text_mode == TypewriterTextMode::Smart { 2 } else { 4 })
                     } else {
                         1
                     };
@@ -983,13 +1084,13 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                 let mut y = y_offset;
                 let mut line_phase = rng.gen_range(0.0..std::f32::consts::TAU);
                 while y < height as f32 {
-                    let drift_amp = font_size * 0.30 * jitter;
+                    let drift_amp = font_size * 0.30 * placement_jitter;
                     let mut x = rng.gen_range(-bank.advance * 0.5..=bank.advance * 0.25);
                     line_phase += rng.gen_range(0.4..1.4);
 
                     while x < width as f32 {
                         let wave = (x * 0.015 + line_phase).sin() * drift_amp;
-                        let key_dy = rng.gen_range(-0.18..=0.18) * font_size * jitter;
+                        let key_dy = rng.gen_range(-0.18..=0.18) * font_size * placement_jitter;
                         let py = y + wave + key_dy;
                         let (need, edge, rgb) =
                             sample_at(x + bank.advance * 0.5, py + font_size * 0.5);
@@ -1005,7 +1106,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
                             choose_and_stamp_site(x, py, false, strikes, need, rgb, &mut rng);
                         }
 
-                        let step_scale = 1.0 + rng.gen_range(-0.26..=0.26) * jitter;
+                        let step_scale = 1.0 + rng.gen_range(-0.26..=0.26) * placement_jitter;
                         x += (bank.advance * step_scale / density.clamp(0.5, 1.8)).max(2.0);
                     }
                     y += line_h;
@@ -1016,7 +1117,7 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
             let step = (font_size * 0.55 / density.sqrt()).max(2.0);
             let cols = (width as f32 / step).ceil() as usize + 1;
             let rows = (height as f32 / step).ceil() as usize + 1;
-            let spread = step * (0.45 + 0.65 * jitter);
+            let spread = step * (0.45 + 0.65 * placement_jitter);
 
             for r in 0..rows {
                 for c in 0..cols {
@@ -1123,4 +1224,38 @@ pub fn typewriter(image: &RgbImage, config: &TypewriterConfig, pipeline_seed: u6
         });
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_character_bias, spatial_orientation};
+
+    #[test]
+    fn spatial_orientation_tracks_stroke_direction() {
+        let horizontal = [
+            0.0, 0.0, 0.0, 0.0,
+            0.8, 0.8, 0.8, 0.8,
+            0.8, 0.8, 0.8, 0.8,
+            0.0, 0.0, 0.0, 0.0,
+        ];
+        let vertical = [
+            0.0, 0.8, 0.8, 0.0,
+            0.0, 0.8, 0.8, 0.0,
+            0.0, 0.8, 0.8, 0.0,
+            0.0, 0.8, 0.8, 0.0,
+        ];
+        let (horizontal_dir, horizontal_strength) = spatial_orientation(&horizontal);
+        let (vertical_dir, vertical_strength) = spatial_orientation(&vertical);
+        assert!(horizontal_dir[1] > horizontal_dir[0]);
+        assert!(vertical_dir[0] > vertical_dir[1]);
+        assert!(horizontal_strength > 0.5 && vertical_strength > 0.5);
+    }
+
+    #[test]
+    fn canonical_bias_prefers_legible_marks_for_default_smart_mode() {
+        let flat = [0.0, 0.0, 0.0, 0.0];
+        let heavy_mark = canonical_character_bias('@', 0.85, flat, 0.0);
+        let arbitrary_letter = canonical_character_bias('Q', 0.85, flat, 0.0);
+        assert!(heavy_mark < arbitrary_letter);
+    }
 }
